@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全漏洞
+    url: https://github.com/leaf-CatLin/Platform-CLI/security/advisories/new
+    about: 请通过私密通道报告安全漏洞，不要公开提交 Issue
+  - name: 使用问题与讨论
+    url: https://github.com/leaf-CatLin/Platform-CLI/discussions
+    about: 安装、配置、用法类问题请前往 Discussions

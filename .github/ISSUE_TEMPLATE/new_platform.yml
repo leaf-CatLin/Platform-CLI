@@ -1,0 +1,63 @@
+name: 新增平台适配
+description: 申请支持一个新平台的 CLI 适配
+title: "[Platform]: "
+labels: ["platform", "enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本项目按平台组织适配模块。提交前请确认该平台确实开放了可用的接口或页面结构。
+
+  - type: input
+    id: platform-name
+    attributes:
+      label: 平台名称
+      placeholder: 例：抖音
+    validations:
+      required: true
+
+  - type: input
+    id: site
+    attributes:
+      label: 官网地址
+      placeholder: https://
+    validations:
+      required: true
+
+  - type: textarea
+    id: features
+    attributes:
+      label: 希望支持的能力
+      description: 例如登录、搜索、下载、发布、获取评论
+      placeholder: |
+        - 登录：扫码 / Cookie
+        - 搜索关键词
+        - 下载视频
+    validations:
+      required: true
+
+  - type: textarea
+    id: api
+    attributes:
+      label: 接口情况
+      description: 是否有公开 API、是否需要登录态、是否有反爬或验签；不确定可写"待调研"
+    validations:
+      required: true
+
+  - type: textarea
+    id: sample
+    attributes:
+      label: 样例数据或截图
+      description: 可提供公开页面的示例链接（请勿包含账号凭据）
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: legal
+    attributes:
+      label: 合规确认
+      options:
+        - label: 我理解该适配需遵守平台服务条款与当地法律法规，仅用于个人合理使用
+          required: true
+        - label: 我愿意参与该平台的适配开发
+          required: false

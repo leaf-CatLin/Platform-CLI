@@ -1,0 +1,10 @@
+# 代码所有者：对这些路径的 Pull Request 会自动请求对应负责人评审
+
+*                       @leaf-CatLin
+
+# 仓库元数据、CI 与安全策略由维护者统一把关
+/.github/               @leaf-CatLin
+/CODE_OF_CONDUCT.md     @leaf-CatLin
+/CONTRIBUTING.md        @leaf-CatLin
+/SECURITY.md            @leaf-CatLin
+/LICENSE                @leaf-CatLin
