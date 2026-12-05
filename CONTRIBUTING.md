@@ -42,7 +42,7 @@
 
 ## 开发环境
 
-本项目使用 Python，推荐 Python 3.12（仅支持3.x版本）。
+本项目使用 Python，推荐 Python 3.12（最低支持3.10版本）。
 
 ```bash
 git clone git@github.com:leaf-CatLin/Platform-CLI.git
