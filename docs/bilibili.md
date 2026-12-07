@@ -1,7 +1,7 @@
 # B站模块调用方式
 
 > 本文档介绍如何调用 bilibili 分支提供的功能：**命令行（CLI）调用** 与 **代码（API）调用**。
-> 对应源码：[`main.py`](../main.py)、[`bilibili/login.py`](../bilibili/login.py)、[`bilibili/__init__.py`](../bilibili/__init__.py)。
+> 对应源码：[`main.py`](../main.py)、[`bilibili/login.py`](../bilibili/login.py)、[`bilibili/user.py`](../bilibili/user.py)、[`bilibili/__init__.py`](../bilibili/__init__.py)。
 
 ---
 
@@ -10,7 +10,7 @@
 安装后（`pip install -e .`），通过命令 `platform-cli` 或直接运行 `main.py` 调用：
 
 ```
-platform-cli <platform> <--Action,-a> [--login,-l] [--output,-o] [--Download-log] [--proxy] <url>
+platform-cli <platform> <--Action,-a> [--login,-l] [--output,-o] [--Download-log] [--proxy] [--url,-u]
 ```
 
 ### 1.1 必填参数
@@ -18,35 +18,45 @@ platform-cli <platform> <--Action,-a> [--login,-l] [--output,-o] [--Download-log
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `<platform>` | str | 平台名，bilibili 传入 `bilibili` |
-| `--Action, -a` | str | 操作名，如 `DownloadUserInfo` |
-| `<url>` | str | 目标链接 |
 
-### 1.2 可选参数
+### 1.2 操作参数（必选）
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `--Action, -a` | str | 操作名。当前支持：`GetUserInfo`（查看用户信息）、`DownloadUserInfo`（导出登录 cookies） |
+
+### 1.3 可选参数
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--login, -l` | `""` | 登录凭证：cookies 文件路径（`cookies.txt` / `cookies.json` / `cookies.zip` / `cookies.har`），或 cookies 字典的 JSON 字符串 |
-| `--output, -o` | `""` | 输出文件路径；**如果不传**，则 `Download_log` 置为 `False` |
+| `--output, -o` | `""` | 输出文件路径（`GetUserInfo` 传此参数会额外把用户信息写成 JSON）；**如果不传**，则 `Download_log` 置为 `False` |
 | `--Download-log` | `""` | 日志输出路径（与 `--output` 二选一触发日志落盘） |
 | `--proxy` | `"auto"` | 代理模式：`auto` / `auto_with_proxy` / `no_proxy`（网络核心，见 [第 3 节](#3-代理模式)） |
+| `--url, -u` | `""` | 目标链接（**可选**，仅按操作需要；`GetUserInfo` 无需传） |
 | `--help, -h` | — | 打印帮助并退出 |
 | `--version, -v` | — | 打印版本 `0.0.1` 并退出 |
 
-### 1.3 示例
+### 1.4 示例
 
 ```bash
-# 基础调用（默认 auto 代理）
-platform-cli bilibili -a DownloadUserInfo https://space.bilibili.com/123456
+# 查看用户信息（无需 url）
+platform-cli bilibili -a GetUserInfo -l cookies.txt
 
-# 携带 cookies.txt 登录并导出
-platform-cli bilibili -a DownloadUserInfo -l cookies.txt -o user_info.txt https://space.bilibili.com/123456
+# 查看用户信息并把结果 JSON 写到文件
+platform-cli bilibili -a GetUserInfo -l cookies.txt -o user_info.json
 
 # 携带 cookies 字典（JSON 字符串）
-platform-cli bilibili -a DownloadUserInfo -l '{"SESSDATA":"xxx"}' https://www.bilibili.com
+platform-cli bilibili -a GetUserInfo -l '{"SESSDATA":"xxx"}'
+
+# 导出登录 cookies（交互选择 txt/ZIP）
+platform-cli bilibili -a DownloadUserInfo -l cookies.txt
 
 # 指定不走代理
-platform-cli bilibili -a DownloadUserInfo --proxy no_proxy https://space.bilibili.com/123456
+platform-cli bilibili -a GetUserInfo -l cookies.txt --proxy no_proxy
 ```
+
+> **说明**：`url` 已从必填位置参数改为可选的 `--url/-u`，请在新命令中使用 `-u` 传链接（旧写法 `... <url>` 不再支持）。
 
 ---
 
@@ -75,22 +85,67 @@ if cookies:
     print(info)
 ```
 
-### 2.2 入口：`bilibili.main()`
+### 2.2 用户信息：`bilibili.user`
 
-通过全局配置 `RunTimeConfig.RunTimeConfig` 与 CLI 联动——先由 `main.py` 填充配置，再调用 `bilibili.main()` 执行。当前支持 `DownloadUserInfo` 操作：在登录成功且 `cookies` 非空时，交互式询问导出方式（`1` 导出 cookies.txt，`2` 自定义 ZIP 导出[未实现]）。
+对 nav 接口（`Auth()` 返回的 JSON）做结构化整理，字段含义与 [`docs/B站nav接口字段含义对照表.xlsx`](./B站nav接口字段含义对照表.xlsx) 一致（10 类 46+ 字段）。
+
+| 函数/属性 | 说明 |
+| --- | --- |
+| `get_user_info(cookies)` | 用 cookies 拉取并校验用户信息：返回 `UserInfo`；HTTP 错误 / `code!=0` / 未登录 / 缺 data 均返回 `None` |
+| `UserInfo.to_dict()` | 按类别分组的可序列化字典（`{"账号": {"mid": ..., ...}, ...}`） |
+| `UserInfo.to_flat_dict()` | 扁平字典（字段路径 -> 值） |
+| `UserInfo.uname / mid / face / level / money / vip_status / ...` | 便捷属性 |
+| `NAV_FIELDS` | 类别 -> [(字段路径, 含义说明)] 的字段对照常量（来自 xlsx） |
+
+```python
+import bilibili.user as user
+
+info = user.get_user_info({"SESSDATA": "xxx"})   # 未登录/失败返回 None
+if info:
+    print(info.to_dict()["账号"]["uname"])
+    print(info)                                    # 人类可读的分组中文文本
+```
+
+### 2.3 入口：`bilibili.main()`
+
+通过全局配置 `RunTimeConfig.RunTimeConfig` 与 CLI 联动——先由 `main.py` 填充配置，再调用 `bilibili.main()` 执行。`main()` 内有一个**动作注册表 `ACTIONS`**，按 `Action` 分发到对应 handler：
+
+| Action | handler | 状态 |
+| --- | --- | --- |
+| `GetUserInfo` | 查看用户信息（`bilibili.user`） | ✅ 已实现 |
+| `DownloadUserInfo` | 导出登录 cookies（`cookiesZIP`，交互选 txt/ZIP） | ✅ 已实现 |
+| `Publish` / `Delete` / `View` / `Search` | 发布 / 删除 / 查看 / 搜索 | 🔲 预留（见 2.4） |
 
 ```python
 import RunTimeConfig
 import bilibili
 
 RunTimeConfig.RunTimeConfig.platform = "bilibili"
-RunTimeConfig.RunTimeConfig.Action = "DownloadUserInfo"
+RunTimeConfig.RunTimeConfig.Action = "GetUserInfo"
 RunTimeConfig.RunTimeConfig.login = "cookies.txt"   # 或 cookies 字典
-RunTimeConfig.RunTimeConfig.output = "out/cookies.txt"
+RunTimeConfig.RunTimeConfig.output = "out/user_info.json"
 bilibili.main()
 ```
 
-### 2.3 网络会话：共享 `RunTimeConfig.session`
+### 2.4 新增接口（预留发布/删除/查看/搜索等）
+
+新接口只需两步接入，**无需修改 `main.py`**：
+
+1. 在 `bilibili/` 下实现 handler（如 `publish.py` 的 `main()`，登录态从 `RunTimeConfig.RunTimeConfig.cookies` 读取）；
+2. 在 `bilibili/__init__.py` 的 `ACTIONS` 注册表中加一行：
+
+```python
+ACTIONS = {
+    "GetUserInfo": _get_user_info,
+    "DownloadUserInfo": _download_user_info,
+    "Publish": publish.main,   # 新增：发布（handler 用 RunTimeConfig.cookies）
+    # ...
+}
+```
+
+注册后 `platform-cli bilibili -a Publish ...` 即可直接调用；未知 Action 会自动提示支持列表。
+
+### 2.5 网络会话：共享 `RunTimeConfig.session`
 
 `bilibili/login.py` 的 `_session` **即** `RunTimeConfig.session`（网络核心的共享代理会话），所有 B 站请求都走它。
 

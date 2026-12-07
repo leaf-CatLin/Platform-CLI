@@ -13,7 +13,7 @@ class Help(argparse.Action):
 	"""
 	help输出
 	"""
-	DontPrintDest= ["help", "version", "platform", "url"]
+	DontPrintDest= ["help", "version", "platform"]
 	
 	def __help_print_1_fix(self, action)->str:
 		"""
@@ -39,7 +39,7 @@ Welcome {parser.prog}--{parser.description}
 At here, your will lean how to use me
 """)
 		
-		print(f"platform <platform> {''.join(self.__help_print_1_fix(i) for i in parser._actions)} <url>\n")
+		print(f"platform <platform> {''.join(self.__help_print_1_fix(i) for i in parser._actions)}\n")
 
 		print(f"{'platform':<30}  平台\n{'':<32}{'help:'}当前支持{str(CanUsePlatform)}\n{'':<32}{'type:'}str\n")
 		for i in parser._actions:
@@ -49,7 +49,6 @@ At here, your will lean how to use me
 			if i.dest == "output":
 				print(f"{'':<32}{'remark'}{'如果没有可下载资源就会下载日志'}")
 			print("\n")
-		print(f"{'url':<30}  链接\n{'':<32}{'help:'}URL\n{'':<32}{'type:'}str\n")
 		
 		parser.exit(0)
 
@@ -68,7 +67,7 @@ def main():
 	parser.add_argument("--output","-o",default="", type=str,help="输出到的文件")
 	parser.add_argument("--Download-log", default="", type=str, help="日志输出路径")
 	parser.add_argument("--proxy", default=RunTimeConfig.ProxyMode.AUTO, type=str, choices=[RunTimeConfig.ProxyMode.AUTO, RunTimeConfig.ProxyMode.AUTO_WITH_PROXY, RunTimeConfig.ProxyMode.NO_PROXY], help="代理模式(auto/auto_with_proxy/no_proxy)")
-	parser.add_argument("url")
+	parser.add_argument("--url", "-u", default="", type=str, help="目标链接(可选，仅按操作需要)")
 	args = parser.parse_args()
 	
 	RunTimeConfig.RunTimeConfig.platform:str = args.platform
@@ -85,6 +84,7 @@ def main():
 	
 	# print(RunTimeConfig.RunTimeConfig.RunTimeConfig.RunTimeConfig.platform, RunTimeConfig.RunTimeConfig.Action, RunTimeConfig.RunTimeConfig.output, RunTimeConfig.RunTimeConfig.login, RunTimeConfig.RunTimeConfig.url)
 	
+	# bilibili 平台统一分发（动作注册表见 bilibili/__init__.py 的 ACTIONS）
 	if RunTimeConfig.RunTimeConfig.platform.upper() == "bilibili".upper():
 		bilibili.main()
 	

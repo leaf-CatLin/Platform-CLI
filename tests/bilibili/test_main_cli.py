@@ -9,6 +9,7 @@ import sys
 import pytest
 
 import RunTimeConfig
+import bilibili as bilibili_main
 import main as cli_main
 
 
@@ -25,14 +26,14 @@ def _run_cli(args: list[str], monkeypatch) -> list[str]:
 
 
 def test_cli_proxy_default_auto(monkeypatch):
-	"""未传 --proxy 时默认走 auto 模式。"""
-	modes = _run_cli(["bilibili", "--Action", "x", "https://www.bilibili.com"], monkeypatch)
+	"""未传 --proxy 时默认走 auto 模式（url 可选，可不带）。"""
+	modes = _run_cli(["bilibili", "--Action", "x"], monkeypatch)
 	assert modes == [RunTimeConfig.ProxyMode.AUTO]
 
 
 def test_cli_proxy_no_proxy(monkeypatch):
 	modes = _run_cli(
-		["bilibili", "--Action", "x", "--proxy", "no_proxy", "https://www.bilibili.com"],
+		["bilibili", "--Action", "x", "--proxy", "no_proxy"],
 		monkeypatch,
 	)
 	assert modes == [RunTimeConfig.ProxyMode.NO_PROXY]
@@ -40,7 +41,7 @@ def test_cli_proxy_no_proxy(monkeypatch):
 
 def test_cli_proxy_auto_with_proxy(monkeypatch):
 	modes = _run_cli(
-		["bilibili", "--Action", "x", "--proxy", "auto_with_proxy", "https://www.bilibili.com"],
+		["bilibili", "--Action", "x", "--proxy", "auto_with_proxy"],
 		monkeypatch,
 	)
 	assert modes == [RunTimeConfig.ProxyMode.AUTO_WITH_PROXY]
@@ -50,7 +51,31 @@ def test_cli_invalid_proxy_rejected(monkeypatch):
 	"""非法代理模式应由 argparse 的 choices 校验拒绝（SystemExit）。"""
 	monkeypatch.setattr(sys, "argv", [
 		"platform-cli", "bilibili", "--Action", "x",
-		"--proxy", "bogus", "https://www.bilibili.com",
+		"--proxy", "bogus",
 	])
 	with pytest.raises(SystemExit):
 		cli_main.main()
+
+
+# ---------- url 可选（CLI 简化） ----------
+
+def test_cli_url_optional(monkeypatch):
+	"""url 现在可选：GetUserInfo 这类操作不再需要传无意义的链接。"""
+	calls = []
+	monkeypatch.setattr(bilibili_main, "main", lambda: calls.append(1))
+	monkeypatch.setattr(sys, "argv", ["platform-cli", "bilibili", "-a", "GetUserInfo"])
+	cli_main.main()
+	assert RunTimeConfig.RunTimeConfig.url == ""
+	assert calls == [1]
+
+
+# ---------- 未知 Action 分发（预留接口的兜底） ----------
+
+def test_cli_unknown_action_lists_supported(monkeypatch, capsys):
+	"""未知 Action 不崩溃，友好提示并列出已注册动作。"""
+	monkeypatch.setattr(sys, "argv", ["platform-cli", "bilibili", "-a", "Bogus"])
+	cli_main.main()  # 不应抛异常
+	out = capsys.readouterr().out
+	assert "未知操作" in out
+	assert "GetUserInfo" in out
+	assert "DownloadUserInfo" in out
