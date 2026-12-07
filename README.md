@@ -31,6 +31,26 @@ source .venv/bin/activate
 pip install -e .
 ```
 
+## 使用
+
+```bash
+platform-cli <platform> <Action> [选项] <url>
+```
+
+代理模式（默认 `auto`）：
+
+- `--proxy auto`（默认）：自动走代理；代理走不通时自动切换代理池中的下一个，全部不可用则改为直连
+- `--proxy auto_with_proxy`：有可用代理就走代理；没有代理则不走代理
+- `--proxy no_proxy`：不走代理
+
+代理池配置方式（二者任选）：
+
+- 环境变量 `PLATFORM_CLI_PROXIES`，多个代理用空格 / 逗号 / 分号分隔，例如：
+  `http://127.0.0.1:7890,http://127.0.0.1:7891`
+- 直接在 `RunTimeConfig.py` 的 `proxy_pool` 列表中追加
+
+每次代理切换（含设置模式、换代理、改直连）都会在日志中打印。
+
 ## 参与贡献
 
 - 提交代码前请阅读 [贡献指南](./CONTRIBUTING.md)，其中包括分支策略、提交规范、代码风格与测试要求。
