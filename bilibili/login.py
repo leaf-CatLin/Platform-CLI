@@ -1,15 +1,12 @@
 import http.cookiejar
 from typing import Union
 import os
-import requests
 import json
 
-from RunTimeConfig import *
+from RunTimeConfig import *  # noqa: F403
 
-_session = requests.Session()
-_session.trust_env = False
-_session.verify = verify
-_session.headers.update(headers)
+# 统一使用 RunTimeConfig.session 共享代理会话（网络核心，代理模式由 CLI / 调用方统一设置）
+_session = session
 _session.headers["Referer"] = "https://www.bilibili.com"
 
 def Auto(file:str):

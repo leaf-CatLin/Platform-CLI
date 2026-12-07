@@ -1,6 +1,5 @@
 import argparse
 import urllib3
-import sys
 import pathlib
 
 import RunTimeConfig
@@ -68,6 +67,7 @@ def main():
 	parser.add_argument("--login", "-l", default="", type=str, help="登录账号")
 	parser.add_argument("--output","-o",default="", type=str,help="输出到的文件")
 	parser.add_argument("--Download-log", default="", type=str, help="日志输出路径")
+	parser.add_argument("--proxy", default=RunTimeConfig.ProxyMode.AUTO, type=str, choices=[RunTimeConfig.ProxyMode.AUTO, RunTimeConfig.ProxyMode.AUTO_WITH_PROXY, RunTimeConfig.ProxyMode.NO_PROXY], help="代理模式(auto/auto_with_proxy/no_proxy)")
 	parser.add_argument("url")
 	args = parser.parse_args()
 	
@@ -79,6 +79,9 @@ def main():
 	
 	RunTimeConfig.RunTimeConfig.Download_log:bool = True if RunTimeConfig.RunTimeConfig.output != "" else False
 	RunTimeConfig.RunTimeConfig.Downloag_log_:bool = True if args.Download_log != "" else False
+	
+	# 统一接入网络核心：设置代理模式，bilibili/login 的共享会话会跟随该模式
+	RunTimeConfig.session.set_proxy_mode(args.proxy)
 	
 	# print(RunTimeConfig.RunTimeConfig.RunTimeConfig.RunTimeConfig.platform, RunTimeConfig.RunTimeConfig.Action, RunTimeConfig.RunTimeConfig.output, RunTimeConfig.RunTimeConfig.login, RunTimeConfig.RunTimeConfig.url)
 	
@@ -93,10 +96,10 @@ def main():
 
 
 def test():
-	"""随时被修改的测试函数"""
+	"""随时被修改的测试函数（手动运行，非 CLI 入口）"""
 	import json
 	with open("login.json", "r", encoding="utf-8") as f:
 		print(bilibili.login.Auth(json.loads(f.read())))
 
 if __name__ == '__main__':
-	test()
+	main()

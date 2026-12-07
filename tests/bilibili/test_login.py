@@ -7,8 +7,6 @@
 
 import json
 
-import pytest
-
 import RunTimeConfig
 import bilibili.login as login
 
@@ -16,8 +14,8 @@ import bilibili.login as login
 # ---------- 模块级 _session 配置 ----------
 
 def test_module_session_config():
-	"""login._session 应为 requests.Session，且按 login.py 顶部配置初始化。"""
-	assert isinstance(login._session, pytest.importorskip("requests").Session)
+	"""login._session 应复用 RunTimeConfig.session（网络核心的共享代理会话）。"""
+	assert login._session is RunTimeConfig.session
 	assert login._session.trust_env is False
 	assert login._session.verify == RunTimeConfig.verify
 	assert login._session.headers.get("Referer") == "https://www.bilibili.com"
