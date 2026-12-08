@@ -99,7 +99,7 @@ if cookies:
 | `cookies.salt` | 校验盐（随机 16 字节 hex） |
 | `cookies.mac` | 校验文件：`HMAC-SHA256(salt, cookies.txt内容)` 的 hex 摘要 |
 
-导入时 `LoginFromZIP` 会先做 mac 校验（防篡改），再提取 cookies 并走 `Auth` 校验。ZIP 本身为用户自行加密：标准库 zipfile 无法写加密 ZIP，`ZIP.main()` 生成的为**明文** ZIP，分发给他人前请用压缩软件（如 7-Zip）追加密码；读取端 `LoginFromZIP(path, password=...)` 会自动用该密码解密。
+导入时 `LoginFromZIP` 会先做 mac 校验（防篡改），再提取 cookies 并走 `Auth` 校验。ZIP 本身为用户自行设置密码：`ZIP.main()` 生成时会用 `input` 询问密码（**留空即为不设置**）。设置了密码的 ZIP 为传统 PKWARE 加密（标准库 zipfile 原生可读），读取端 `LoginFromZIP(path, password=...)` 会自动用该密码解密；未设密码则为明文 ZIP，直接读取。
 
 ### 2.2 用户信息：`bilibili.user`
 

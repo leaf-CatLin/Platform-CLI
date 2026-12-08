@@ -391,6 +391,25 @@ def test_login_from_zip_wrong_password(tmp_path, monkeypatch):
 	assert login.LoginFromZIP(str(zpath), password="wrong") == {}
 
 
+def test_login_from_zip_roundtrip_from_build_zip(tmp_path, monkeypatch):
+	"""端到端：ZIP.build_zip(password=...) 导出的加密 ZIP 可被 LoginFromZIP 读回。"""
+	zpath = tmp_path / "cookies.zip"
+	cookies = {"SESSDATA": "rt", "bili_jct": "rt2"}
+	# 用 cookiesZIP.ZIP 的加密写入器（区别于本文件自绘的 _make_encrypted_zip）
+	cookiesZIP_ZIP.build_zip(str(zpath), cookies, password="secret")
+	monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
+	assert login.LoginFromZIP(str(zpath), password="secret") == cookies
+
+
+def test_login_from_zip_wrong_password_from_build_zip(tmp_path, monkeypatch):
+	"""端到端：ZIP.build_zip 加密导出的 ZIP 用错误密码读取返回 {}。"""
+	zpath = tmp_path / "cookies.zip"
+	cookiesZIP_ZIP.build_zip(str(zpath), {"SESSDATA": "rt"}, password="secret")
+	monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
+	assert login.LoginFromZIP(str(zpath), password="wrong") == {}
+	assert login.LoginFromZIP(str(zpath)) == {}
+
+
 def test_login_from_zip_bad_zipfile(tmp_path, monkeypatch):
 	"""非 zip 文件返回 {}。"""
 	p = tmp_path / "not_zip.zip"

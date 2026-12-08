@@ -116,5 +116,54 @@ def test_zip_main_writes_zip(tmp_path, monkeypatch):
 	out = tmp_path / "ck"
 	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "output", str(out))
 	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "cookies", {"SESSDATA": "abc"})
+	monkeypatch.setattr("builtins.input", lambda _: "")  # 密码留空 -> 明文
 	ZIP.main()
 	assert (tmp_path / "ck.zip").exists()
+
+
+def test_zip_main_asks_password_empty_plain(tmp_path, monkeypatch):
+	"""ZIP.main() 用 input 询问密码，空即为不设置 -> 明文 ZIP。"""
+	out = tmp_path / "plain.zip"
+	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "output", str(out))
+	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "cookies", {"SESSDATA": "abc"})
+	monkeypatch.setattr("builtins.input", lambda _: "")
+	ZIP.main()
+	with zipfile.ZipFile(out) as zf:
+		# 明文：flag_bits 无加密位，可直接读
+		assert zf.getinfo("cookies.txt").flag_bits & 0x1 == 0
+		assert zf.read("cookies.txt").decode(RunTimeConfig.encoding).count("abc") > 0
+
+
+def test_zip_main_asks_password_set_encrypted(tmp_path, monkeypatch):
+	"""ZIP.main() 设置密码 -> 生成传统 PKWARE 加密 ZIP，zipfile 用密码可读。"""
+	out = tmp_path / "enc.zip"
+	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "output", str(out))
+	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "cookies", {"SESSDATA": "abc"})
+	monkeypatch.setattr("builtins.input", lambda _: "secret")
+	ZIP.main()
+	with zipfile.ZipFile(out) as zf:
+		info = zf.getinfo("cookies.txt")
+		assert info.flag_bits & 0x1 == 1  # 加密位
+		text = zf.read("cookies.txt", pwd=b"secret").decode(RunTimeConfig.encoding)
+		assert "abc" in text
+
+
+def test_build_zip_encrypted_password_required(tmp_path):
+	"""build_zip(password=...) 生成加密 ZIP：不传密码无法读取。"""
+	zpath = tmp_path / "enc.zip"
+	ZIP.build_zip(str(zpath), {"SESSDATA": "abc"}, password="secret")
+	with zipfile.ZipFile(zpath) as zf:
+		import pytest
+		with pytest.raises(RuntimeError):
+			zf.read("cookies.txt")  # 需要密码
+		assert "abc" in zf.read("cookies.txt", pwd=b"secret").decode(RunTimeConfig.encoding)
+
+
+def test_build_zip_encrypted_wrong_password_rejected(tmp_path):
+	"""加密 ZIP 用错误密码读取被 zipfile 拒绝。"""
+	import pytest
+	zpath = tmp_path / "enc.zip"
+	ZIP.build_zip(str(zpath), {"SESSDATA": "abc"}, password="secret")
+	with zipfile.ZipFile(zpath) as zf:
+		with pytest.raises(RuntimeError):
+			zf.read("cookies.txt", pwd=b"wrong")

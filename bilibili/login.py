@@ -130,8 +130,8 @@ def LoginFromZIP(file:str, password:str=None)->dict:
 	  cookies.mac # cookies校验文件(HMAC-SHA256)
 	  cookies.salt # cookies校验文件的盐
 	:param file: ZIP文件目录
-	:param password: ZIP 密码（若用户已手动加密 ZIP）
-	:return:
+	:param password: ZIP 密码（若 ZIP 已加密；ZIP.main() 生成时会询问，留空即不设置）
+	:return: cookies dict / {}（失败）
 	"""
 	if not isinstance(file, str):
 		log(f"bilibili->login->LoginFromZIP arg:file type != str", "Error")
