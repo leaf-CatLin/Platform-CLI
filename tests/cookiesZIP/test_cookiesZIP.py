@@ -3,11 +3,16 @@
 验证：
 - OutputCookies 的分发逻辑（DownloadUserInfo + cookies 非空 -> 交互选择 1/2）
 - cookiesTXT.main() 能写出 cookies.txt
+- ZIP.main()/build_zip() 能写出含 cookies.txt + cookies.salt + cookies.mac 的 zip
 """
+
+import json
+import zipfile
 
 import RunTimeConfig
 import cookiesZIP
 import cookiesZIP.cookiesTXT as cookiesTXT
+import cookiesZIP.ZIP as ZIP
 
 
 def _setup(cookies=None, action="DownloadUserInfo"):
@@ -69,3 +74,47 @@ def test_cookies_txt_writes_file(tmp_path, monkeypatch):
 	assert "abc" in content
 	assert "bili_jct" in content
 	assert ".bilibili.com" in content
+
+
+# ---------- ZIP 导出 ----------
+
+def test_to_mozilla_text_matches_save(tmp_path, monkeypatch):
+	"""to_mozilla_text 的输出与 cookiesTXT.main() 落盘内容一致（可互读）。"""
+	out = tmp_path / "cookies.txt"
+	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "output", str(out))
+	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "cookies", {"SESSDATA": "abc", "bili_jct": "def"})
+	cookiesTXT.main()
+	assert cookiesTXT.to_mozilla_text({"SESSDATA": "abc", "bili_jct": "def"}) == out.read_text(encoding=RunTimeConfig.encoding)
+
+
+def test_build_zip_contains_three_files(tmp_path):
+	"""build_zip 生成含 cookies.txt + cookies.salt + cookies.mac 的 zip。"""
+	zpath = tmp_path / "cookies.zip"
+	ZIP.build_zip(str(zpath), {"SESSDATA": "abc"})
+	assert zpath.exists()
+	with zipfile.ZipFile(zpath) as zf:
+		names = set(zf.namelist())
+	assert names == {"cookies.txt", "cookies.salt", "cookies.mac"}
+
+
+def test_build_zip_mac_verifies(tmp_path):
+	"""cookies.mac 是 salt 对 cookies.txt 内容的 HMAC-SHA256。"""
+	import hashlib
+	import hmac
+	zpath = tmp_path / "cookies.zip"
+	ZIP.build_zip(str(zpath), {"SESSDATA": "abc"})
+	with zipfile.ZipFile(zpath) as zf:
+		text = zf.read("cookies.txt").decode(RunTimeConfig.encoding)
+		salt = zf.read("cookies.salt").decode(RunTimeConfig.encoding).strip()
+		mac = zf.read("cookies.mac").decode(RunTimeConfig.encoding).strip()
+	expected = hmac.new(bytes.fromhex(salt), text.encode(RunTimeConfig.encoding), hashlib.sha256).hexdigest()
+	assert mac == expected
+
+
+def test_zip_main_writes_zip(tmp_path, monkeypatch):
+	"""ZIP.main() 按 RunTimeConfig.output 写出 zip，未传 .zip 后缀自动追加。"""
+	out = tmp_path / "ck"
+	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "output", str(out))
+	monkeypatch.setattr(RunTimeConfig.RunTimeConfig, "cookies", {"SESSDATA": "abc"})
+	ZIP.main()
+	assert (tmp_path / "ck.zip").exists()

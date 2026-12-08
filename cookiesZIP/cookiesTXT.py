@@ -2,6 +2,19 @@ import http.cookiejar
 from http.cookiejar import Cookie
 import RunTimeConfig
 
+
+def to_mozilla_text(cookies: dict) -> str:
+	"""
+	把 cookies 字典序列化为 Mozilla/Netscape 格式文本(供 ZIP 导出复用)。
+	格式与 MozillaCookieJar.save 的落盘内容一致(cookiesTXT.main 直接写文件)。
+	"""
+	lines = ["# Netscape HTTP Cookie File",
+	         "# http://curl.haxx.se/rfc/cookie_spec.html",
+	         "# This is a generated file!  Do not edit.", ""]
+	for name, value in (cookies or {}).items():
+		lines.append(f".bilibili.com\tTRUE\t/\tTRUE\t0\t{name}\t{value}")
+	return "\n".join(lines) + "\n"
+
 def main():
 	RunTimeConfig.log("准备构建cookies.txt")
 	cj = http.cookiejar.MozillaCookieJar(

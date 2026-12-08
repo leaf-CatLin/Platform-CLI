@@ -73,17 +73,33 @@ platform-cli bilibili -a GetUserInfo -l cookies.txt --proxy no_proxy
 | `LoginFromJson(path)` | JSON 文件（cookies 字典） | cookies dict / `{}` |
 | `LoginFromCookiesDist(dict)` | 直接传 cookies 字典 | cookies dict / `{}` |
 | `Auth(cookies)` | 用 cookies 拉取用户信息 | `dict`（B站 nav 接口 JSON）/ `("Error", 消息)` |
-| `LoginFromZIP(path)` / `LoginFromHAR(path)` | 未实现占位 | `None` |
+| `LoginFromZIP(path, password=None)` | 自定义 ZIP（`cookies.txt` + `cookies.salt` + `cookies.mac`），`password` 为该 ZIP 的密码（用户手动设置的） | cookies dict / `{}` |
+| `LoginFromHAR(path)` | HAR 导出文件（`log.entries[].request.cookies` / Cookie 头 / Set-Cookie） | cookies dict / `{}` |
 
 ```python
 import bilibili.login as login
 
-cookies = login.Auto("cookies.txt")       # 从文件登录
-# cookies = login.Auto({"SESSDATA": "xxx"})  # 直接传字典
+cookies = login.Auto("cookies.txt")            # 从文件登录
+# cookies = login.Auto("cookies.zip")          # 从自定义 ZIP 登录（无密码）
+# cookies = login.Auto("cookies.zip", "xxx")   # 从自定义 ZIP 登录（ZIP 已设密码，Auto 第 2 参透传）
+# cookies = login.Auto("capture.har")          # 从 HAR 导出登录
+# cookies = login.Auto({"SESSDATA": "xxx"})    # 直接传字典
 if cookies:
-    info = login.Auth(cookies)            # 校验并拉取用户信息
+    info = login.Auth(cookies)                 # 校验并拉取用户信息
     print(info)
 ```
+
+#### 自定义 ZIP 格式说明
+
+`cookiesZIP.ZIP.main()`（`OutputCookies` 选 2）导出的 ZIP 内含 3 个文件：
+
+| 文件 | 内容 |
+| --- | --- |
+| `cookies.txt` | cookies 本体（Mozilla/Netscape 格式） |
+| `cookies.salt` | 校验盐（随机 16 字节 hex） |
+| `cookies.mac` | 校验文件：`HMAC-SHA256(salt, cookies.txt内容)` 的 hex 摘要 |
+
+导入时 `LoginFromZIP` 会先做 mac 校验（防篡改），再提取 cookies 并走 `Auth` 校验。ZIP 本身为用户自行加密：标准库 zipfile 无法写加密 ZIP，`ZIP.main()` 生成的为**明文** ZIP，分发给他人前请用压缩软件（如 7-Zip）追加密码；读取端 `LoginFromZIP(path, password=...)` 会自动用该密码解密。
 
 ### 2.2 用户信息：`bilibili.user`
 
