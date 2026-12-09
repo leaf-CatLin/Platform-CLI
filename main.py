@@ -97,9 +97,7 @@ def main():
 
 def test():
 	"""随时被修改的测试函数（手动运行，非 CLI 入口）"""
-	import json
-	with open("login.json", "r", encoding="utf-8") as f:
-		print(bilibili.login.Auth(json.loads(f.read())))
+	print(bilibili.GetVideo.GetM4sFileUrl("BV1Bu1jzgEaS"))
 
 if __name__ == '__main__':
-	main()
+	test()

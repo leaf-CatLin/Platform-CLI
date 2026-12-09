@@ -12,6 +12,7 @@ import RunTimeConfig
 import bilibili.login as login
 import bilibili.user as user
 import cookiesZIP
+import bilibili.GetVideo as Getvido
 
 
 def _get_user_info() -> Any:
@@ -89,4 +90,4 @@ def main() -> None:
 	handler()
 
 
-__all__ = [login, user]
+__all__ = [login, user, Getvido]

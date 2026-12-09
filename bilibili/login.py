@@ -11,9 +11,13 @@ from RunTimeConfig import *  # noqa: F403
 
 # 统一使用 RunTimeConfig.session 共享代理会话（网络核心，代理模式由 CLI / 调用方统一设置）
 _session = session
-_session.headers["Referer"] = "https://www.bilibili.com"
+
+def Use():
+	global _session
+	_session.headers["Referer"] = "https://www.bilibili.com"
 
 def Auto(file:str, password:str=None):
+	Use()
 	if isinstance(file, str):
 		if file[-4:].upper() == ".txt".upper():
 			return LoginFromCookiesFile(file)
@@ -282,6 +286,7 @@ def Auth(cookies:dict={})-> Union[dict, tuple[str, str]]:
 	:param cookies: cookies
 	:return:
 	"""
+	Use()
 	response = _session.get(
 		"https://api.bilibili.com/x/web-interface/nav",
 		cookies=cookies,

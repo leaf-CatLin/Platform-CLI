@@ -127,12 +127,14 @@ def _make_encrypted_zip(path, members, password: bytes):
 # ---------- 模块级 _session 配置 ----------
 
 def test_module_session_config():
-	"""login._session 应复用 RunTimeConfig.session（网络核心的共享代理会话）。"""
+	"""login._session 复用 RunTimeConfig.session，且 Use() 总会设置 bilibili Referer。"""
 	assert login._session is RunTimeConfig.session
 	assert login._session.trust_env is False
 	assert login._session.verify == RunTimeConfig.verify
-	assert login._session.headers.get("Referer") == "https://www.bilibili.com"
 	assert login._session.headers.get("User-Agent") == RunTimeConfig.headers["User-Agent"]
+	# Referer 由 Use() 懒设置（可能被其他模块覆盖，但 Use() 总会重置为 bilibili 根 Referer）
+	login.Use()
+	assert login._session.headers.get("Referer") == "https://www.bilibili.com"
 
 
 # ---------- Auth ----------
