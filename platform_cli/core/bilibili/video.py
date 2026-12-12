@@ -1,14 +1,26 @@
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import time
 
 import requests
 
 from platform_cli.core import net
+from platform_cli.errors import DownloadError, InputError, MergeError
+from platform_cli.events import (
+    DownloadResult,
+    ProgressCallback,
+    ProgressEvent,
+    emit_progress,
+)
 from platform_cli.logs import log
 
 session = net.session
+
+#: 下载分块大小（字节）
+CHUNK_SIZE = 8192
 
 _BV_PATTERN = re.compile(r"BV[0-9A-Za-z]{10}")
 
@@ -178,6 +190,8 @@ def DownloadM4SFile(
     OutputPath: str,
     cookies: dict | None = None,
     fallback_urls: list[str] | None = None,
+    on_progress: ProgressCallback | None = None,
+    stream: str = "",
 ):
     """
     下载单个 m4s 文件。
@@ -186,6 +200,8 @@ def DownloadM4SFile(
     :param OutputPath: 输出文件路径
     :param cookies: 可选 Cookie
     :param fallback_urls: 主地址失败（连接超时/HTTP 错误等）时依次尝试的备用地址
+    :param on_progress: 可选进度回调，按 chunk 上报 downloading 事件
+    :param stream: 流标识（video/audio），随进度事件透出
     """
     cookies = cookies or {}
     session.headers["Referer"] = "https://www.bilibili.com"
@@ -197,9 +213,30 @@ def DownloadM4SFile(
         try:
             resp = session.get(candidate, stream=True, cookies=cookies)
             resp.raise_for_status()
+            total = _content_length(resp)
+            written = 0
+            emit_progress(
+                on_progress,
+                ProgressEvent.make(
+                    "downloading", stream=stream, current=0, total=total
+                ),
+            )
             with open(OutputPath, "wb") as f:
-                f.writelines(resp.iter_content(chunk_size=8192))
-            return
+                for chunk in resp.iter_content(chunk_size=CHUNK_SIZE):
+                    if not chunk:
+                        continue
+                    f.write(chunk)
+                    written += len(chunk)
+                    emit_progress(
+                        on_progress,
+                        ProgressEvent.make(
+                            "downloading",
+                            stream=stream,
+                            current=written,
+                            total=total,
+                        ),
+                    )
+            return written
         except (requests.exceptions.RequestException, OSError) as exc:
             last_error = exc
             host = candidate.split("/")[2] if "//" in candidate else candidate
@@ -208,57 +245,261 @@ def DownloadM4SFile(
         raise last_error
 
 
-def MergeFile(output, filelist):
-    def __find_ffmpeg_in_dir(search_dir: pathlib.Path) -> pathlib.Path | None:
-        suffix = ".exe" if sys.platform == "win32" else ""
-        candidates = [
-            search_dir / f"ffmpeg{suffix}",
-            search_dir / "bin" / f"ffmpeg{suffix}",
-        ]
-        for p in candidates:
-            if p.is_file():
-                return p
+def _content_length(resp) -> int | None:
+    """从响应头取 Content-Length；缺失或非法时返回 None。"""
+    headers = getattr(resp, "headers", None) or {}
+    try:
+        value = headers.get("Content-Length") or headers.get("content-length")
+    except AttributeError:
         return None
+    if value is None:
+        return None
+    try:
+        total = int(value)
+    except (TypeError, ValueError):
+        return None
+    return total if total > 0 else None
 
+
+def _find_ffmpeg_in_dir(search_dir: pathlib.Path) -> pathlib.Path | None:
+    """在指定目录（含 bin/ 子目录）查找 ffmpeg 可执行文件。"""
+    suffix = ".exe" if sys.platform == "win32" else ""
+    candidates = [
+        search_dir / f"ffmpeg{suffix}",
+        search_dir / "bin" / f"ffmpeg{suffix}",
+    ]
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+def find_ffmpeg(extra_dirs: list[str] | None = None) -> str | None:
+    """
+    定位可用的 ffmpeg：先查给定目录（软件自带），再查系统 PATH。
+
+    :param extra_dirs: 优先搜索的目录列表（如可执行文件所在目录）
+    :return: 可用的 ffmpeg 命令；找不到返回 None
+    """
     log("检测ffmpeg版本")
-    ffmpeg = "ffmpeg"
-
-    self_path = pathlib.Path(sys.argv[0]).resolve()
-    file_dir = self_path.parent
-    ffmpeg = __find_ffmpeg_in_dir(file_dir)
-    if ffmpeg is None:
-        log("无法找到软件目录下的ffmpeg", "warning")
-        try:
-            out = subprocess.check_output(
-                ["ffmpeg", "-version"], stderr=subprocess.STDOUT, text=True
-            )
-            m = re.search(r"ffmpeg version\s+([\w.+-]+)", out)
-            FfmpegVersion = m.group(1) if m else None
-        except (subprocess.CalledProcessError, FileNotFoundError):
-            FfmpegVersion = None
-        except Exception as e:
-            log(f"执行ffmpeg -version时出现错误{e}", "Error")
-            return
-
-        log(
-            f"找到ffmpeg版本:{FfmpegVersion}"
-            if FfmpegVersion is not None
-            else "无法正确识别系统ffmpeg版本"
-        )
-        if FfmpegVersion is not None:
-            ffmpeg = "ffmpeg"
-        else:
-            return
-    else:
-        ffmpeg = str(ffmpeg)
-
-    Run = [ffmpeg]
-    for i in list(filelist):
-        Run.extend(["-i", i])
-    Run.append(output)
+    for directory in extra_dirs or []:
+        found = _find_ffmpeg_in_dir(pathlib.Path(directory))
+        if found is not None:
+            return str(found)
 
     try:
-        out = subprocess.check_output(Run, stderr=subprocess.STDOUT, text=True)
+        out = subprocess.check_output(
+            ["ffmpeg", "-version"], stderr=subprocess.STDOUT, text=True
+        )
+        m = re.search(r"ffmpeg version\s+([\w.+-]+)", out)
+        version = m.group(1) if m else None
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        version = None
     except Exception as e:
-        log(f"执行命令{Run}时出错:{e}", "Error")
-        return
+        log(f"执行ffmpeg -version时出现错误{e}", "Error")
+        return None
+
+    log(
+        f"找到ffmpeg版本:{version}"
+        if version is not None
+        else "无法正确识别系统ffmpeg版本"
+    )
+    return "ffmpeg" if version is not None else None
+
+
+def MergeFile(output, filelist, ffmpeg: str | None = None):
+    """
+    用 ffmpeg 把音视频分片合并为输出文件。
+
+    失败时记录日志并返回（保持既有 CLI 行为）；需要结构化异常请用
+    :func:`merge_file`。
+
+    :param output: 输出文件路径
+    :param filelist: 输入分片路径列表
+    :param ffmpeg: 显式指定 ffmpeg 命令；默认按「脚本目录 > 系统 PATH」探测
+    """
+    try:
+        merge_file(output, filelist, ffmpeg=ffmpeg)
+    except MergeError as exc:
+        log(str(exc), "Error")
+
+
+def merge_file(output, filelist, ffmpeg: str | None = None) -> str:
+    """
+    用 ffmpeg 把音视频分片合并为输出文件（失败抛结构化异常）。
+
+    :param output: 输出文件路径
+    :param filelist: 输入分片路径列表
+    :param ffmpeg: 显式指定 ffmpeg 命令；默认自动探测
+    :return: 输出文件路径
+    :raises MergeError: ffmpeg 缺失或合并失败
+    """
+    if ffmpeg is None:
+        ffmpeg = find_ffmpeg([str(pathlib.Path(sys.argv[0]).resolve().parent)])
+    if not ffmpeg:
+        raise MergeError("未找到可用的 ffmpeg，请安装后重试")
+
+    run = [ffmpeg]
+    for item in list(filelist):
+        run.extend(["-i", item])
+    run.append(output)
+
+    try:
+        subprocess.check_output(run, stderr=subprocess.STDOUT, text=True)
+    except Exception as e:
+        raise MergeError(f"执行命令{run}时出错:{e}", cause=e) from e
+    return output
+
+
+def resolve_bvid(source: str) -> str:
+    """
+    识别输入并返回 BV 号（:func:`_url_to_bvid` 的对外版本）。
+
+    :param source: BV 号 / 视频链接 / b23.tv 短链
+    :return: BV 号
+    :raises InputError: 无法识别
+    """
+    bvid = _url_to_bvid(source)
+    if not bvid:
+        raise InputError(f"无法从输入识别 BV 号: {source}")
+    return bvid
+
+
+def download_m4s(
+    url: str,
+    path: str,
+    *,
+    cookies: dict | None = None,
+    fallback_urls: list[str] | None = None,
+    on_progress: ProgressCallback | None = None,
+    stream: str = "",
+) -> DownloadResult:
+    """
+    :func:`DownloadM4SFile` 的结构化封装（返回 :class:`DownloadResult`）。
+
+    :raises DownloadError: 所有候选地址均失败
+    """
+    try:
+        written = DownloadM4SFile(
+            url,
+            path,
+            cookies,
+            fallback_urls=fallback_urls,
+            on_progress=on_progress,
+            stream=stream,
+        )
+    except (requests.exceptions.RequestException, OSError) as exc:
+        raise DownloadError(
+            f"下载 m4s 失败: {exc}", stage=stream or "download", cause=exc
+        ) from exc
+    return DownloadResult(
+        output_path=str(path),
+        streams={stream: str(path)} if stream else {},
+        bytes_written=written or 0,
+    )
+
+
+def download_video(
+    source: str,
+    output: str,
+    *,
+    cookies: dict | None = None,
+    on_progress: ProgressCallback | None = None,
+    keep_temp: bool = True,
+    temp_dir: str | None = None,
+    ffmpeg: str | None = None,
+) -> DownloadResult:
+    """
+    下载 bilibili 视频（DASH m4s 音视频分离）并合并为 mp4。
+
+    与 :func:`main` 的区别：本函数**抛出结构化异常**并返回
+    :class:`DownloadResult`，且支持进度回调，供 GUI / HTTP 等非 CLI 调用方使用。
+
+    :param source: BV 号 / 视频链接 / b23.tv 短链
+    :param output: 合并后的输出文件路径
+    :param cookies: 可选登录 cookies（解锁更高清晰度）
+    :param on_progress: 进度回调，实时上报 resolving/downloading/merging/done
+    :param keep_temp: 是否保留临时 m4s 分片（默认保留，便于排错）
+    :param temp_dir: 自定义临时目录；默认为 ``<output 所在目录>/~.tmp~``
+    :param ffmpeg: 显式指定 ffmpeg 可执行文件
+    :return: :class:`DownloadResult`
+    :raises InputError: 无法识别 BV 号
+    :raises DownloadError: 取流或下载失败
+    :raises MergeError: 合并失败
+    """
+    cookies = cookies or {}
+    started = time.monotonic()
+
+    bvid = resolve_bvid(source)
+    emit_progress(
+        on_progress,
+        ProgressEvent.make("resolving", message=f"已识别 BV 号: {bvid}"),
+    )
+
+    video_urls, audio_urls = GetM4sFileUrlCandidates(bvid, cookies)
+    if not video_urls or not audio_urls:
+        raise DownloadError(
+            "未能获取视频/音频 m4s 直链（接口失败或当前网络不可用）",
+            stage="resolving",
+        )
+
+    tmp_dir = (
+        pathlib.Path(temp_dir) if temp_dir else pathlib.Path(output).parent / "~.tmp~"
+    )
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    for stale in tmp_dir.glob("*.m4s"):
+        stale.unlink()
+
+    streams: dict[str, str] = {}
+    bytes_written = 0
+    for name, urls in (("video", video_urls), ("audio", audio_urls)):
+        out = str(tmp_dir / f"{len(streams)}.m4s")
+        try:
+            written = DownloadM4SFile(
+                urls[0],
+                out,
+                cookies,
+                fallback_urls=urls[1:],
+                on_progress=on_progress,
+                stream=name,
+            )
+        except (requests.exceptions.RequestException, OSError) as exc:
+            raise DownloadError(
+                f"下载 {name} 流失败: {exc}", stage=name, cause=exc
+            ) from exc
+        streams[name] = out
+        bytes_written += written or 0
+        emit_progress(
+            on_progress,
+            ProgressEvent.make(
+                "downloading",
+                stream=name,
+                current=bytes_written,
+                total=bytes_written,
+                message=f"{name} 流下载完成",
+            ),
+        )
+
+    emit_progress(on_progress, ProgressEvent.make("merging", stream="merge"))
+    merge_file(output, list(streams.values()), ffmpeg=ffmpeg)
+
+    if not keep_temp:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    result = DownloadResult(
+        output_path=str(output),
+        temp_dir=str(tmp_dir),
+        streams=streams,
+        elapsed=time.monotonic() - started,
+        bytes_written=bytes_written,
+    )
+    emit_progress(
+        on_progress,
+        ProgressEvent.make(
+            "done",
+            current=bytes_written,
+            total=bytes_written,
+            message=f"已输出 {output}",
+        ),
+    )
+    return result
