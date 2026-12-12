@@ -4,7 +4,9 @@ name: Auto Fix
 # 1. 仅对同仓库分支的 PR 生效（fork PR 的 token 只读，无法回推，改为在 CI 中提示手动修复）
 # 2. 自动执行 ruff check --fix + ruff format，并提交回 PR 分支
 # 3. 补丁提交后自动评论提醒 PR 作者：确认补丁未篡改源代码
-# 4. 若配置了 secrets.ROBOT_PAT，则用机器人账户提交（否则用 GITHUB_TOKEN，提交者为 github-actions[bot]）
+# 4. 若配置了 secrets.ROBOT_PAT，则用机器人账户提交；否则用 GITHUB_TOKEN
+#    （GITHUB_TOKEN 推送补丁后，GitHub 会把后续 PR workflow 标记为 action_required 等待人工批准，
+#     配置 ROBOT_PAT 后由机器人账户推送可避免该步骤）
 
 on:
   pull_request:
@@ -53,12 +55,15 @@ jobs:
           commit_message: "style: 自动修复格式与 lint（CI auto-fix）"
 
       - name: Comment on PR to review the patch
-        if: steps.autofix.outputs.changed == 'true'
+        if: steps.autofix.outputs.changes_detected == 'true'
         uses: actions/github-script@v7
+        env:
+          HAS_ROBOT_PAT: ${{ secrets.ROBOT_PAT != '' }}
         with:
           script: |
             const sha = '${{ steps.autofix.outputs.commit_hash }}';
-            const body = [
+            const hasRobotPat = process.env.HAS_ROBOT_PAT === 'true';
+            const lines = [
               '## 🤖 CI 已自动推送修复补丁',
               '',
               `PR 分支存在格式/lint 问题，CI 已自动修复并提交 \`${sha}\`（提交信息：\`style: 自动修复格式与 lint（CI auto-fix）\`）。`,
@@ -67,8 +72,14 @@ jobs:
               '> - 补丁应只包含格式（缩进/换行/引号）与 lint 修复（导入排序、未用变量清理等）；',
               '> - 若发现任何业务逻辑被改动，请立即回退该提交并说明。',
               '',
-              '下次推送会自动重新触发 CI；若本地已同步该补丁，后续提交不会与之冲突。',
-            ].join('\n');
+            ];
+            if (!hasRobotPat) {
+              lines.push(
+                '> ℹ️ 当前补丁由 `GITHUB_TOKEN` 推送，后续 PR workflow 可能被标记为 **action_required** 等待人工批准。',
+                '> 建议仓库配置 `secrets.ROBOT_PAT`（机器人账户的 PAT，`contents: write` 权限），由机器人推送以自动触发后续 CI。',
+              );
+            }
+            const body = lines.join('\n');
             try {
               await github.rest.issues.createComment({
                 owner: context.repo.owner,
