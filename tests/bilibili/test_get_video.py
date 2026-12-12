@@ -1,7 +1,8 @@
 """bilibili/GetVideo.py 单元测试（全部 mock session，不触网）。
 
-验证 GetM4sFileUrl：
-- 先调 view 接口拿 cid，再调 playurl（fnval=4048 / fnver=0）拿 dash 音视频 URL
+验证：
+- GetM4sFileUrl：先调 view 接口拿 cid，再调 playurl（fnval=4048 / fnver=0）拿 dash 音视频 URL
+- DownloadM4SFile：流式下载 m4s 到本地（自动建目录、Referer/ cookies 透传、HTTP 错误处理）
 - 设置 Referer 头、透传 cookies、失败安全返回 ("", "")
 """
 
@@ -138,10 +139,90 @@ def test_get_m4s_url_no_dash(monkeypatch):
 	assert gv.GetM4sFileUrl("BV1") == ("", "")
 
 
-def test_pick_url_prefers_base(monkeypatch):
-	"""_pick_url 优先 baseUrl，其次 backupUrl。"""
-	monkeypatch.setattr(gv, "session", gv.session)  # no-op，仅保证导入
-	assert gv._pick_url({"baseUrl": "b1", "backupUrl": ["bk1"]}) == "b1"
-	assert gv._pick_url({"backupUrl": ["bk1", "bk2"]}) == "bk1"
-	assert gv._pick_url({}) == ""
-	assert gv._pick_url(None) == ""
+def test_get_m4s_url_stream_no_url(monkeypatch):
+	"""dash 流对象存在但无 baseUrl/backupUrl 时返回 ("", "")。"""
+	view_payload = {"code": 0, "data": {"pages": [{"cid": 1}]}}
+	play_payload = {
+		"code": 0,
+		"data": {
+			"dash": {
+				"video": [{"id": 32}],
+				"audio": [{"id": 30280}],
+			}
+		},
+	}
+
+	def fake_get(url, **kwargs):
+		return FakeResponse(view_payload if "web-interface/view" in url else play_payload)
+
+	monkeypatch.setattr(gv.session, "get", fake_get)
+	assert gv.GetM4sFileUrl("BV1") == ("", "")
+
+
+# ---------- DownloadM4SFile ----------
+
+class FakeStreamResponse:
+	"""流式响应：iter_content 分块 yield，raise_for_status 由状态码控制。"""
+
+	def __init__(self, chunks, status_code=200):
+		self._chunks = chunks
+		self.status_code = status_code
+
+	def iter_content(self, chunk_size=8192):
+		assert chunk_size == 8192
+		return iter(self._chunks)
+
+	def raise_for_status(self):
+		if self.status_code >= 400:
+			import requests
+			raise requests.HTTPError(f"HTTP {self.status_code}")
+
+
+def test_download_m4s_success(tmp_path, monkeypatch):
+	"""流式下载：分块写入 OutputPath，Referer 设为 bilibili 根域。"""
+	recorded = {}
+
+	def fake_get(url, **kwargs):
+		recorded["url"] = url
+		recorded.update(kwargs)
+		return FakeStreamResponse([b"part1-", b"part2-", b"part3"])
+
+	monkeypatch.setattr(gv.session, "get", fake_get)
+	out = tmp_path / "video.m4s"
+	gv.DownloadM4SFile("https://cdn/v.m4s", str(out))
+
+	assert out.read_bytes() == b"part1-part2-part3"
+	assert recorded["url"] == "https://cdn/v.m4s"
+	assert recorded["stream"] is True
+	assert gv.session.headers.get("Referer") == "https://www.bilibili.com"
+
+
+def test_download_m4s_creates_parent_dir(tmp_path, monkeypatch):
+	"""OutputPath 的父目录不存在时自动创建。"""
+	monkeypatch.setattr(gv.session, "get", lambda *a, **k: FakeStreamResponse([b"x"]))
+	out = tmp_path / "nested" / "dir" / "a.m4s"
+	gv.DownloadM4SFile("https://cdn/a.m4s", str(out))
+	assert out.exists()
+	assert out.read_bytes() == b"x"
+
+
+def test_download_m4s_cookies_passed(tmp_path, monkeypatch):
+	"""cookies 透传给下载请求。"""
+	recorded = {}
+	cks = {"SESSDATA": "abc"}
+
+	def fake_get(url, **kwargs):
+		recorded.update(kwargs)
+		return FakeStreamResponse([b"x"])
+
+	monkeypatch.setattr(gv.session, "get", fake_get)
+	gv.DownloadM4SFile("https://cdn/v.m4s", str(tmp_path / "v.m4s"), cookies=cks)
+	assert recorded["cookies"] == cks
+
+
+def test_download_m4s_http_error(tmp_path, monkeypatch):
+	"""HTTP 非 200 时 raise_for_status 抛异常。"""
+	monkeypatch.setattr(gv.session, "get", lambda *a, **k: FakeStreamResponse([], status_code=403))
+	import pytest
+	with pytest.raises(Exception):
+		gv.DownloadM4SFile("https://cdn/v.m4s", str(tmp_path / "v.m4s"))
