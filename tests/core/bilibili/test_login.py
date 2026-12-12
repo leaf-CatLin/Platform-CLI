@@ -12,10 +12,12 @@ import random
 import struct
 import zipfile
 
-import cookiesZIP.ZIP as cookiesZIP_ZIP
-import RunTimeConfig
-import session as sessionModel
-from bilibili import login
+import platform_cli.core.cookies.zip as zip_core
+from platform_cli.core import net
+from platform_cli.logs import encoding
+
+sessionModel = net
+from platform_cli.core.bilibili import login
 
 # ---------- 工具 ----------
 
@@ -38,7 +40,7 @@ def _make_cookies_zip(path, cookies, salt_hex="a" * 32, tamper=False, mac_salt=N
         text = text.replace(cookies[next(iter(cookies))], "TAMPERED")
     mac_key = mac_salt if mac_salt is not None else salt_hex
     mac = hmac.new(
-        bytes.fromhex(mac_key), mac_text.encode(RunTimeConfig.encoding), hashlib.sha256
+        bytes.fromhex(mac_key), mac_text.encode(encoding), hashlib.sha256
     ).hexdigest()
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("cookies.txt", text)
@@ -256,7 +258,7 @@ def _write_netscape_cookie_file(path, name="SESSDATA", value="abc123"):
         "# Netscape HTTP Cookie File\n"
         f".bilibili.com\tTRUE\t/\tTRUE\t0\t{name}\t{value}\n"
     )
-    path.write_text(content, encoding=RunTimeConfig.encoding)
+    path.write_text(content, encoding=encoding)
 
 
 def test_login_from_cookies_file_success(tmp_path, monkeypatch):
@@ -289,14 +291,14 @@ def test_login_from_json_success(tmp_path, monkeypatch):
     """JSON 文件内容被 json.loads 后传入 Auth，通过时原样返回。"""
     payload = {"SESSDATA": "abc"}
     p = tmp_path / "cookies.json"
-    p.write_text(json.dumps(payload), encoding=RunTimeConfig.encoding)
+    p.write_text(json.dumps(payload), encoding=encoding)
     monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
     assert login.LoginFromJson(str(p)) == payload
 
 
 def test_login_from_json_bad_code(tmp_path, monkeypatch):
     p = tmp_path / "cookies.json"
-    p.write_text(json.dumps({"SESSDATA": "abc"}), encoding=RunTimeConfig.encoding)
+    p.write_text(json.dumps({"SESSDATA": "abc"}), encoding=encoding)
     monkeypatch.setattr(login, "Auth", lambda c: {"code": -101})
     assert login.LoginFromJson(str(p)) == {}
 
@@ -419,14 +421,14 @@ def test_login_from_zip_password(tmp_path, monkeypatch):
     zpath = tmp_path / "cookies.zip"
     text = ".bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tabc\n"
     mac = hmac.new(
-        bytes.fromhex("a" * 32), text.encode(RunTimeConfig.encoding), hashlib.sha256
+        bytes.fromhex("a" * 32), text.encode(encoding), hashlib.sha256
     ).hexdigest()
     _make_encrypted_zip(
         zpath,
         [
-            ("cookies.txt", text.encode(RunTimeConfig.encoding)),
-            ("cookies.salt", ("a" * 32).encode(RunTimeConfig.encoding)),
-            ("cookies.mac", mac.encode(RunTimeConfig.encoding)),
+            ("cookies.txt", text.encode(encoding)),
+            ("cookies.salt", ("a" * 32).encode(encoding)),
+            ("cookies.mac", mac.encode(encoding)),
         ],
         password=b"secret",
     )
@@ -441,11 +443,11 @@ def test_login_from_zip_wrong_password(tmp_path, monkeypatch):
     _make_encrypted_zip(
         zpath,
         [
-            ("cookies.txt", text.encode(RunTimeConfig.encoding)),
-            ("cookies.salt", ("a" * 32).encode(RunTimeConfig.encoding)),
+            ("cookies.txt", text.encode(encoding)),
+            ("cookies.salt", ("a" * 32).encode(encoding)),
             (
                 "cookies.mac",
-                ("0" * 64).encode(RunTimeConfig.encoding),
+                ("0" * 64).encode(encoding),
             ),  # 密码不对根本读不出来，内容无所谓
         ],
         password=b"secret",
@@ -459,7 +461,7 @@ def test_login_from_zip_roundtrip_from_build_zip(tmp_path, monkeypatch):
     zpath = tmp_path / "cookies.zip"
     cookies = {"SESSDATA": "rt", "bili_jct": "rt2"}
     # 用 cookiesZIP.ZIP 的加密写入器（区别于本文件自绘的 _make_encrypted_zip）
-    cookiesZIP_ZIP.build_zip(str(zpath), cookies, password="secret")
+    zip_core.build_zip(str(zpath), cookies, password="secret")
     monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
     assert login.LoginFromZIP(str(zpath), password="secret") == cookies
 
@@ -467,7 +469,7 @@ def test_login_from_zip_roundtrip_from_build_zip(tmp_path, monkeypatch):
 def test_login_from_zip_wrong_password_from_build_zip(tmp_path, monkeypatch):
     """端到端：ZIP.build_zip 加密导出的 ZIP 用错误密码读取返回 {}。"""
     zpath = tmp_path / "cookies.zip"
-    cookiesZIP_ZIP.build_zip(str(zpath), {"SESSDATA": "rt"}, password="secret")
+    zip_core.build_zip(str(zpath), {"SESSDATA": "rt"}, password="secret")
     monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
     assert login.LoginFromZIP(str(zpath), password="wrong") == {}
     assert login.LoginFromZIP(str(zpath)) == {}
@@ -476,7 +478,7 @@ def test_login_from_zip_wrong_password_from_build_zip(tmp_path, monkeypatch):
 def test_login_from_zip_bad_zipfile(tmp_path, monkeypatch):
     """非 zip 文件返回 {}。"""
     p = tmp_path / "not_zip.zip"
-    p.write_text("not a zip", encoding=RunTimeConfig.encoding)
+    p.write_text("not a zip", encoding=encoding)
     monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
     assert login.LoginFromZIP(str(p)) == {}
 
@@ -512,7 +514,7 @@ def _make_har(
     if set_cookie_header:
         response["headers"].append({"name": "Set-Cookie", "value": set_cookie_header})
     har = {"log": {"entries": [{"request": request, "response": response}]}}
-    path.write_text(json.dumps(har), encoding=RunTimeConfig.encoding)
+    path.write_text(json.dumps(har), encoding=encoding)
 
 
 def test_login_from_har_success(tmp_path, monkeypatch):
@@ -541,7 +543,7 @@ def test_login_from_har_no_cookies(tmp_path, monkeypatch):
 def test_login_from_har_invalid_json(tmp_path, monkeypatch):
     """HAR 不是合法 JSON 时返回 {}。"""
     p = tmp_path / "capture.har"
-    p.write_text("{not json", encoding=RunTimeConfig.encoding)
+    p.write_text("{not json", encoding=encoding)
     monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
     assert login.LoginFromHAR(str(p)) == {}
 

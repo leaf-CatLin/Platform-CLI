@@ -1,4 +1,4 @@
-"""bilibili/GetVideo.py 单元测试（全部 mock session / subprocess，不触网）。
+"""platform_cli.core.bilibili.video 单元测试（全部 mock session / subprocess，不触网）。
 
 验证：
 - GetM4sFileUrl：先调 view 接口拿 cid，再调 playurl（fnval=4048 / fnver=0）拿 dash 音视频 URL
@@ -14,7 +14,7 @@ import sys
 import pytest
 import requests
 
-import bilibili.GetVideo as gv
+import platform_cli.core.bilibili.video as gv
 
 
 class FakeResponse:
