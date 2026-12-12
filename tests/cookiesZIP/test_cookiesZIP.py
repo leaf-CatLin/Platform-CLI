@@ -87,14 +87,35 @@ def test_to_mozilla_text_matches_save(tmp_path, monkeypatch):
 	assert cookiesTXT.to_mozilla_text({"SESSDATA": "abc", "bili_jct": "def"}) == out.read_text(encoding=RunTimeConfig.encoding)
 
 
-def test_build_zip_contains_three_files(tmp_path):
-	"""build_zip 生成含 cookies.txt + cookies.salt + cookies.mac 的 zip。"""
+def test_build_zip_contains_four_files(tmp_path):
+	"""build_zip 生成含 platfrom-CLI.json + cookies.txt + cookies.salt + cookies.mac 的 zip。"""
 	zpath = tmp_path / "cookies.zip"
 	ZIP.build_zip(str(zpath), {"SESSDATA": "abc"})
 	assert zpath.exists()
 	with zipfile.ZipFile(zpath) as zf:
 		names = set(zf.namelist())
-	assert names == {"cookies.txt", "cookies.salt", "cookies.mac"}
+	assert names == {"platfrom-CLI.json", "cookies.txt", "cookies.salt", "cookies.mac"}
+
+
+def test_build_zip_manifest_json(tmp_path):
+	"""platfrom-CLI.json 是合法 JSON，含 CLI 名称与打包格式版本。"""
+	zpath = tmp_path / "cookies.zip"
+	ZIP.build_zip(str(zpath), {"SESSDATA": "abc"})
+	with zipfile.ZipFile(zpath) as zf:
+		raw = zf.read("platfrom-CLI.json").decode(RunTimeConfig.encoding)
+	manifest = json.loads(raw)
+	assert manifest["name"] == "platform-CLI"
+	assert manifest["zip_format_version"] == ZIP.ZIP_FORMAT_VERSION
+
+
+def test_build_zip_manifest_json_parse_ok(tmp_path):
+	"""加密 ZIP 中 platfrom-CLI.json 同样存在且可解析（密码读取）。"""
+	zpath = tmp_path / "enc.zip"
+	ZIP.build_zip(str(zpath), {"SESSDATA": "abc"}, password="secret")
+	with zipfile.ZipFile(zpath) as zf:
+		raw = zf.read("platfrom-CLI.json", pwd=b"secret").decode(RunTimeConfig.encoding)
+		manifest = json.loads(raw)
+	assert manifest["zip_format_version"] == ZIP.ZIP_FORMAT_VERSION
 
 
 def test_build_zip_mac_verifies(tmp_path):

@@ -8,13 +8,14 @@ import zipfile
 from typing import Union, Optional
 
 from RunTimeConfig import *  # noqa: F403
+import session as sessionModel
 
 # 统一使用 RunTimeConfig.session 共享代理会话（网络核心，代理模式由 CLI / 调用方统一设置）
-_session = session
+session = sessionModel.session
 
 def Use():
-	global _session
-	_session.headers["Referer"] = "https://www.bilibili.com"
+	global session
+	session.headers["Referer"] = "https://www.bilibili.com"
 
 def Auto(file:str, password:str=None):
 	Use()
@@ -289,7 +290,7 @@ def Auth(cookies:dict=None)-> Union[dict, tuple[str, str]]:
 	if cookies is None:
 		cookies = {}
 	Use()
-	response = _session.get(
+	response = session.get(
 		"https://api.bilibili.com/x/web-interface/nav",
 		cookies=cookies,
 	)

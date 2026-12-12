@@ -1,4 +1,4 @@
-"""RunTimeConfig.Session 单元测试（对准主树 RunTimeConfig.py 当前实现）。
+"""session.Session 单元测试（对准主树 session.py 当前实现）。
 
 覆盖：代理模式（no_proxy / auto_with_proxy / auto）、空代理池直连、
 switch_proxy 轮换、非法模式抛 ValueError、auto 模式下请求失败自动切换重试。
@@ -9,7 +9,7 @@ import requests
 import pytest
 
 import RunTimeConfig
-from RunTimeConfig import ProxyMode, Session
+from session import ProxyMode, Session
 
 
 @pytest.fixture

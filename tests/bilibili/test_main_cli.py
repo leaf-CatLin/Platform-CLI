@@ -1,6 +1,6 @@
 """main.py CLI 参数解析测试（全部 mock，不触网）。
 
-重点验证 `--proxy` 参数会转发到 RunTimeConfig.session.set_proxy_mode，
+重点验证 `--proxy` 参数会转发到 sessionModel.session.set_proxy_mode，
 即 CLI 与共享代理会话（网络核心）之间的调用联动。
 """
 
@@ -8,8 +8,8 @@ import sys
 
 import pytest
 
+import session as sessionModel
 import RunTimeConfig
-import bilibili as bilibili_main
 import main as cli_main
 
 
@@ -18,7 +18,7 @@ def _run_cli(args: list[str], monkeypatch) -> list[str]:
 	monkeypatch.setattr(sys, "argv", ["platform-cli", *args])
 	modes: list[str] = []
 	monkeypatch.setattr(
-		RunTimeConfig.session, "set_proxy_mode",
+		sessionModel.session, "set_proxy_mode",
 		lambda mode: modes.append(mode),
 	)
 	cli_main.main()
@@ -28,7 +28,7 @@ def _run_cli(args: list[str], monkeypatch) -> list[str]:
 def test_cli_proxy_default_auto(monkeypatch):
 	"""未传 --proxy 时默认走 auto 模式（url 可选，可不带）。"""
 	modes = _run_cli(["bilibili", "--Action", "x"], monkeypatch)
-	assert modes == [RunTimeConfig.ProxyMode.AUTO]
+	assert modes == [sessionModel.ProxyMode.AUTO]
 
 
 def test_cli_proxy_no_proxy(monkeypatch):
@@ -36,7 +36,7 @@ def test_cli_proxy_no_proxy(monkeypatch):
 		["bilibili", "--Action", "x", "--proxy", "no_proxy"],
 		monkeypatch,
 	)
-	assert modes == [RunTimeConfig.ProxyMode.NO_PROXY]
+	assert modes == [sessionModel.ProxyMode.NO_PROXY]
 
 
 def test_cli_proxy_auto_with_proxy(monkeypatch):
@@ -44,7 +44,7 @@ def test_cli_proxy_auto_with_proxy(monkeypatch):
 		["bilibili", "--Action", "x", "--proxy", "auto_with_proxy"],
 		monkeypatch,
 	)
-	assert modes == [RunTimeConfig.ProxyMode.AUTO_WITH_PROXY]
+	assert modes == [sessionModel.ProxyMode.AUTO_WITH_PROXY]
 
 
 def test_cli_invalid_proxy_rejected(monkeypatch):

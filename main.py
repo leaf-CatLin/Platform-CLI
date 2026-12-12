@@ -1,19 +1,16 @@
 import argparse
 import json
 from typing import Any
-
 import urllib3
 import pathlib
 
 import RunTimeConfig
 from RunTimeConfig import _log # 不想看到pycharm警告
+import session as sessionModel
 import bilibili
 import cookiesZIP
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
-CanUsePlatform = ["bilibili", "xiaohongshu"]
-
 
 def _Bilibili_get_user_info() -> Any:
 	"""
@@ -37,7 +34,6 @@ def _Bilibili_get_user_info() -> Any:
 		RunTimeConfig.log(f"已导出用户信息到 {out}")
 	return info
 
-
 def _Bilibili_download_user_info() -> Any:
 	"""
 	DownloadUserInfo：登录并从 cookies 导出（cookies.txt / ZIP）
@@ -48,6 +44,10 @@ def _Bilibili_download_user_info() -> Any:
 	cookiesZIP.OutputCookies()
 	return None
 
+def _Bilibili_download_video() -> Any:
+	bilibili.GetVideo.main(RunTimeConfig.RunTimeConfig.url, RunTimeConfig.RunTimeConfig.output, RunTimeConfig.RunTimeConfig.cookies)
+	return None
+
 ACTIONS = {
 	"BILIBILI":{
 		"GetUserInfo": _Bilibili_get_user_info,          # 查看用户信息（已实现）
@@ -56,6 +56,7 @@ ACTIONS = {
 		# "Delete": _delete,          # TODO 删除（未实现）
 		# "View": _view,              # TODO 查看（未实现）
 		# "Search": _search,          # TODO 搜索（未实现）
+		"DownloadVideo":_Bilibili_download_video
 	}
 }
 
@@ -91,7 +92,7 @@ At here, your will lean how to use me
 		
 		print(f"platform <platform> {''.join(self.__help_print_1_fix(i) for i in parser._actions)}\n")
 
-		print(f"{'platform':<30}  平台\n{'':<32}{'help:'}当前支持{str(CanUsePlatform)}\n{'':<32}{'type:'}str\n")
+		print(f"{'platform':<30}  平台\n{'':<32}{'help:'}当前支持{str(list(ACTIONS.keys()))}\n{'':<32}{'type:'}str\n")
 		for i in parser._actions:
 			if i.dest in self.DontPrintDest:
 				continue
@@ -136,14 +137,16 @@ def main():
 	"""
 	
 	parser = argparse.ArgumentParser(prog="plarform",description="Platform CLI Tools", add_help=False)
-	parser.add_argument("platform")
-	parser.add_argument("--Action", "-a", type=str, help="操作")
+	
 	parser.add_argument("--help", "-h", action=Help, nargs=0)
 	parser.add_argument("--version", "-v", action="version", version="0.0.1")
+	
+	parser.add_argument("platform")
+	parser.add_argument("--Action", "-a", type=str, help="操作")
 	parser.add_argument("--login", "-l", default="", type=str, help="登录账号")
 	parser.add_argument("--output","-o",default="", type=str,help="输出到的文件")
 	parser.add_argument("--Download-log", default="", type=str, help="日志输出路径")
-	parser.add_argument("--proxy", default=RunTimeConfig.ProxyMode.AUTO, type=str, choices=[RunTimeConfig.ProxyMode.AUTO, RunTimeConfig.ProxyMode.AUTO_WITH_PROXY, RunTimeConfig.ProxyMode.NO_PROXY], help="代理模式(auto/auto_with_proxy/no_proxy)")
+	parser.add_argument("--proxy", default=sessionModel.ProxyMode.AUTO, type=str, choices=[sessionModel.ProxyMode.AUTO, sessionModel.ProxyMode.AUTO_WITH_PROXY, sessionModel.ProxyMode.NO_PROXY], help="代理模式(auto/auto_with_proxy/no_proxy)")
 	parser.add_argument("--url", "-u", default="", type=str, help="目标链接(可选，仅按操作需要)")
 	args = parser.parse_args()
 	
@@ -157,7 +160,7 @@ def main():
 	RunTimeConfig.RunTimeConfig.Downloag_log_ = True if args.Download_log != "" else False
 	
 	# 统一接入网络核心：设置代理模式，bilibili/login 的共享会话会跟随该模式
-	RunTimeConfig.session.set_proxy_mode(args.proxy)
+	sessionModel.session.set_proxy_mode(args.proxy)
 	
 	# print(RunTimeConfig.RunTimeConfig.RunTimeConfig.RunTimeConfig.platform, RunTimeConfig.RunTimeConfig.Action, RunTimeConfig.RunTimeConfig.output, RunTimeConfig.RunTimeConfig.login, RunTimeConfig.RunTimeConfig.url)
 	
@@ -170,7 +173,6 @@ def main():
 		logPath.parent.mkdir(parents=True, exist_ok=True)
 		with open(logPath, "w", encoding=RunTimeConfig.encoding) as f:
 			f.writelines("\n".join(_log))
-
 
 def test():
 	"""随时被修改的测试函数（手动运行，非 CLI 入口）"""

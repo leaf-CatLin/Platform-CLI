@@ -1,10 +1,14 @@
-"""bilibili/GetVideo.py 单元测试（全部 mock session，不触网）。
+"""bilibili/GetVideo.py 单元测试（全部 mock session / subprocess，不触网）。
 
 验证：
 - GetM4sFileUrl：先调 view 接口拿 cid，再调 playurl（fnval=4048 / fnver=0）拿 dash 音视频 URL
 - DownloadM4SFile：流式下载 m4s 到本地（自动建目录、Referer/ cookies 透传、HTTP 错误处理）
+- MergeFile：ffmpeg 定位（软件目录自带 > 系统 PATH）与合并命令执行、失败兜底
 - 设置 Referer 头、透传 cookies、失败安全返回 ("", "")
 """
+
+import subprocess
+import sys
 
 import RunTimeConfig
 import bilibili.GetVideo as gv
@@ -226,3 +230,111 @@ def test_download_m4s_http_error(tmp_path, monkeypatch):
 	import pytest
 	with pytest.raises(Exception):
 		gv.DownloadM4SFile("https://cdn/v.m4s", str(tmp_path / "v.m4s"))
+
+
+# ---------- MergeFile ----------
+
+def _ffmpeg_name():
+	"""按平台取 ffmpeg 可执行文件名（与 GetVideo 内部 __find_ffmpeg_in_dir 一致）。"""
+	return "ffmpeg" + (".exe" if sys.platform == "win32" else "")
+
+
+def _fake_check_output(calls, results):
+	"""构造 check_output 替身：依次返回 results，并记录每次参数。"""
+	def fake(args, **kwargs):
+		calls.append(args)
+		result = results[min(len(results) - 1, len(calls) - 1)]
+		if isinstance(result, Exception):
+			raise result
+		return result
+	return fake
+
+
+def test_merge_uses_ffmpeg_next_to_script(tmp_path, monkeypatch):
+	"""软件目录下自带 ffmpeg 时直接用它合并，不走系统 PATH。"""
+	# 脚本目录放一个 ffmpeg
+	( tmp_path / _ffmpeg_name()).write_bytes(b"fake")
+	monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
+
+	calls = []
+	monkeypatch.setattr(gv.subprocess, "check_output", _fake_check_output(calls, [b"merged ok"]))
+	gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"])
+
+	assert len(calls) == 1
+	cmd = calls[0]
+	assert cmd[0] == str(tmp_path / _ffmpeg_name())
+	assert cmd == [str(tmp_path / _ffmpeg_name()), "-i", "v.m4s", "-i", "a.m4s", str(tmp_path / "out.mp4")]
+
+
+def test_merge_finds_ffmpeg_in_bin_subdir(tmp_path, monkeypatch):
+	"""软件目录的 bin/ 子目录里也能找到 ffmpeg。"""
+	bin_dir = tmp_path / "bin"
+	bin_dir.mkdir()
+	(bin_dir / _ffmpeg_name()).write_bytes(b"fake")
+	monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
+
+	calls = []
+	monkeypatch.setattr(gv.subprocess, "check_output", _fake_check_output(calls, [b"ok"]))
+	gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s"])
+
+	assert calls[0] == [str(bin_dir / _ffmpeg_name()), "-i", "v.m4s", str(tmp_path / "out.mp4")]
+
+
+def test_merge_falls_back_to_system_ffmpeg(tmp_path, monkeypatch):
+	"""脚本目录没有 ffmpeg 时，回退到系统 PATH 的 ffmpeg。"""
+	monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])  # 目录里没有 ffmpeg
+
+	calls = []
+	monkeypatch.setattr(
+		gv.subprocess, "check_output",
+		_fake_check_output(calls, ["ffmpeg version 6.1.1-full_build-www.gyan.dev Copyright (c) 2000-2023", b"ok"]),
+	)
+	gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"])
+
+	assert len(calls) == 2
+	assert calls[0] == ["ffmpeg", "-version"]
+	assert calls[1][0] == "ffmpeg"
+	assert calls[1] == ["ffmpeg", "-i", "v.m4s", "-i", "a.m4s", str(tmp_path / "out.mp4")]
+
+
+def test_merge_no_ffmpeg_returns(tmp_path, monkeypatch, capsys):
+	"""系统也没有 ffmpeg（FileNotFoundError）时返回，不执行合并。"""
+	monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
+
+	calls = []
+	monkeypatch.setattr(
+		gv.subprocess, "check_output",
+		_fake_check_output(calls, [FileNotFoundError("ffmpeg not found")]),
+	)
+	gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s"])
+	assert len(calls) == 1  # 只尝试探测版本，未执行合并
+	assert "无法正确识别系统ffmpeg版本" in capsys.readouterr().out
+
+
+def test_merge_version_probe_error_returns(tmp_path, monkeypatch, capsys):
+	"""ffmpeg -version 抛出非 FileNotFoundError 的异常时返回。"""
+	monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
+
+	calls = []
+	monkeypatch.setattr(
+		gv.subprocess, "check_output",
+		_fake_check_output(calls, [PermissionError("access denied")]),
+	)
+	gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s"])
+	assert len(calls) == 1
+	assert "执行ffmpeg -version时出现错误" in capsys.readouterr().out
+
+
+def test_merge_merge_command_error_returns(tmp_path, monkeypatch, capsys):
+	"""合并命令执行失败（如 CalledProcessError）时记录错误并返回，不抛出。"""
+	(tmp_path / _ffmpeg_name()).write_bytes(b"fake")
+	monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
+
+	calls = []
+	monkeypatch.setattr(
+		gv.subprocess, "check_output",
+		_fake_check_output(calls, [subprocess.CalledProcessError(1, ["ffmpeg"], output="bad")]),
+	)
+	gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"])
+	assert len(calls) == 1
+	assert "执行命令" in capsys.readouterr().out

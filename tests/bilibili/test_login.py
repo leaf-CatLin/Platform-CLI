@@ -13,6 +13,7 @@ import struct
 import zipfile
 
 import RunTimeConfig
+import session as sessionModel
 import bilibili.login as login
 import cookiesZIP.ZIP as cookiesZIP_ZIP
 
@@ -124,17 +125,17 @@ def _make_encrypted_zip(path, members, password: bytes):
 		f.write(eocd)
 
 
-# ---------- 模块级 _session 配置 ----------
+# ---------- 模块级 session 配置 ----------
 
 def test_module_session_config():
-	"""login._session 复用 RunTimeConfig.session，且 Use() 总会设置 bilibili Referer。"""
-	assert login._session is RunTimeConfig.session
-	assert login._session.trust_env is False
-	assert login._session.verify == RunTimeConfig.verify
-	assert login._session.headers.get("User-Agent") == RunTimeConfig.headers["User-Agent"]
+	"""login.session 复用共享代理会话，且 Use() 总会设置 bilibili Referer。"""
+	assert login.session is sessionModel.session
+	assert login.session.trust_env is False
+	assert login.session.verify == sessionModel.verify
+	assert login.session.headers.get("User-Agent") == sessionModel.headers["User-Agent"]
 	# Referer 由 Use() 懒设置（可能被其他模块覆盖，但 Use() 总会重置为 bilibili 根 Referer）
 	login.Use()
-	assert login._session.headers.get("Referer") == "https://www.bilibili.com"
+	assert login.session.headers.get("Referer") == "https://www.bilibili.com"
 
 
 # ---------- Auth ----------
@@ -152,13 +153,13 @@ class FakeResponse:
 def test_auth_success(monkeypatch):
 	"""200 时返回 response.json() 的结果。"""
 	payload = {"code": 0, "data": {"uname": "test"}}
-	monkeypatch.setattr(login._session, "get", lambda *a, **k: FakeResponse(200, payload))
+	monkeypatch.setattr(login.session, "get", lambda *a, **k: FakeResponse(200, payload))
 	assert login.Auth({"SESSDATA": "x"}) == payload
 
 
 def test_auth_http_error(monkeypatch):
 	"""非 200 时返回 ("Error", 消息)，消息内带状态码。"""
-	monkeypatch.setattr(login._session, "get", lambda *a, **k: FakeResponse(500))
+	monkeypatch.setattr(login.session, "get", lambda *a, **k: FakeResponse(500))
 	result = login.Auth({"SESSDATA": "x"})
 	assert isinstance(result, tuple)
 	assert result[0] == "Error"

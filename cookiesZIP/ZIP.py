@@ -1,5 +1,6 @@
 """
 ZIP解压后目录:
+platfrom-CLI.json # 打包清单(JSON，标识 CLI ZIP 打包格式版本，读取侧据此判断兼容性)
 cookies.txt # cookies本体(Mozilla/Netscape 格式)
 cookies.mac # cookies校验文件(HMAC-SHA256 摘要，防篡改)
 cookies.salt # cookies校验文件的盐(随机盐，hex)
@@ -11,6 +12,7 @@ ZIP须用户自行设置密码: 生成时 main() 会用 input 询问密码（空
 
 import hashlib
 import hmac
+import json
 import os
 import struct
 import zipfile
@@ -32,6 +34,22 @@ def _mac_hex(salt_hex: str, text: str) -> str:
 def _cookies_text(cookies: dict) -> str:
 	"""cookies 字典 -> Mozilla 格式文本(与 cookiesTXT 落盘一致)。"""
 	return cookiesTXT.to_mozilla_text(cookies)
+
+
+# ---------- 打包清单(platfrom-CLI.json) ----------
+
+# CLI ZIP 打包格式版本。读取侧(bilibili/login.LoginFromZIP)依此判断格式兼容性：
+# 当前版本对应 main.py `--version` 的 CLI 0.0.1 打包产物。
+ZIP_FORMAT_VERSION = "1.0.0"
+
+
+def _manifest_json() -> str:
+	"""生成打包清单 platfrom-CLI.json 的内容(CLI 名称 + 打包格式版本)。"""
+	manifest = {
+		"name": "platform-CLI",
+		"zip_format_version": ZIP_FORMAT_VERSION,
+	}
+	return json.dumps(manifest, ensure_ascii=False, indent=2)
 
 
 # ---------- 传统 PKWARE 加密（zipfile 原生可读） ----------
@@ -120,7 +138,7 @@ def _encrypted_zip_bytes(members: list[tuple[str, bytes]], password: bytes) -> b
 
 def build_zip(path: str, cookies: dict, password: str | None = None) -> str:
 	"""
-	把 cookies 打包为 ZIP（cookies.txt + cookies.salt + cookies.mac）。
+	把 cookies 打包为 ZIP（platfrom-CLI.json + cookies.txt + cookies.salt + cookies.mac）。
 	:param path: 输出 zip 路径
 	:param cookies: cookies 字典
 	:param password: 可选密码；非空时生成传统 PKWARE 加密 ZIP
@@ -130,6 +148,7 @@ def build_zip(path: str, cookies: dict, password: str | None = None) -> str:
 	salt = _salt_hex()
 	mac = _mac_hex(salt, text)
 	members = [
+		("platfrom-CLI.json", _manifest_json().encode(RunTimeConfig.encoding)),
 		("cookies.txt", text.encode(RunTimeConfig.encoding)),
 		("cookies.salt", salt.encode(RunTimeConfig.encoding)),
 		("cookies.mac", mac.encode(RunTimeConfig.encoding)),
@@ -156,4 +175,4 @@ def main():
 	else:
 		RunTimeConfig.log("未设置密码，构建明文ZIP...")
 	build_zip(out, RunTimeConfig.RunTimeConfig.cookies, password=password)
-	RunTimeConfig.log(f"已生成 {out}（含 cookies.txt / cookies.salt / cookies.mac）")
+	RunTimeConfig.log(f"已生成 {out}（含 platfrom-CLI.json / cookies.txt / cookies.salt / cookies.mac）")
