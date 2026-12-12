@@ -3,7 +3,7 @@ name = "platform-cli"
 version = "0.1.0"
 description = "Platforms` CLI Tools"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 dependencies = [
     "certifi>=2026.11.20",
     "requests>=2.34.2",
@@ -11,3 +11,14 @@ dependencies = [
 
 [project.scripts]
 platform-cli = "main:main"
+
+[tool.setuptools]
+packages = ["bilibili", "cookiesZIP"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+# 仅忽略项目既定约定：GetVideo/ZIP/cookiesTXT 等模块名是公开 API，重命名会破坏调用方与文档；
+# 网络层为容错降级有意宽泛捕获异常。其余规则按 ruff 默认集执行。
+ignore = ["N999", "BLE001"]

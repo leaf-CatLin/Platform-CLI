@@ -82,13 +82,13 @@ platform-cli bilibili -a GetUserInfo -l cookies.txt --proxy no_proxy
 ```python
 import bilibili.login as login
 
-cookies = login.Auto("cookies.txt")            # 从文件登录
+cookies = login.Auto("cookies.txt")  # 从文件登录
 # cookies = login.Auto("cookies.zip")          # 从自定义 ZIP 登录（无密码）
 # cookies = login.Auto("cookies.zip", "xxx")   # 从自定义 ZIP 登录（ZIP 已设密码，Auto 第 2 参透传）
 # cookies = login.Auto("capture.har")          # 从 HAR 导出登录
 # cookies = login.Auto({"SESSDATA": "xxx"})    # 直接传字典
 if cookies:
-    info = login.Auth(cookies)                 # 校验并拉取用户信息
+    info = login.Auth(cookies)  # 校验并拉取用户信息
     print(info)
 ```
 
@@ -120,10 +120,10 @@ if cookies:
 ```python
 import bilibili.user as user
 
-info = user.get_user_info({"SESSDATA": "xxx"})   # 未登录/失败返回 None
+info = user.get_user_info({"SESSDATA": "xxx"})  # 未登录/失败返回 None
 if info:
     print(info.to_dict()["账号"]["uname"])
-    print(info)                                    # 人类可读的分组中文文本
+    print(info)  # 人类可读的分组中文文本
 ```
 
 ### 2.3 入口：`main.py` 的 `Bilibili_use()`
@@ -145,7 +145,7 @@ import main as cli_main
 
 RunTimeConfig.RunTimeConfig.platform = "bilibili"
 RunTimeConfig.RunTimeConfig.Action = "GetUserInfo"
-RunTimeConfig.RunTimeConfig.login = "cookies.txt"   # 或 cookies 字典
+RunTimeConfig.RunTimeConfig.login = "cookies.txt"  # 或 cookies 字典
 RunTimeConfig.RunTimeConfig.output = "out/user_info.json"
 cli_main.Bilibili_use()
 ```
@@ -163,7 +163,7 @@ ACTIONS = {
         "GetUserInfo": _Bilibili_get_user_info,
         "DownloadUserInfo": _Bilibili_download_user_info,
         "DownloadVideo": _Bilibili_download_video,
-        "Publish": publish.main,   # 新增：发布（handler 用 RunTimeConfig.cookies）
+        "Publish": publish.main,  # 新增：发布（handler 用 RunTimeConfig.cookies）
         # ...
     }
 }
@@ -187,10 +187,10 @@ ACTIONS = {
 ```python
 import bilibili.GetVideo as GetVideo
 
-video_url, audio_url = GetVideo.GetM4sFileUrl("BV1Bu1jzgEaS")   # -> 两个 m4s 直链
-GetVideo.DownloadM4SFile(video_url, "v.m4s")                     # 下载视频流
-GetVideo.DownloadM4SFile(audio_url, "a.m4s")                     # 下载音频流
-GetVideo.MergeFile("out.mp4", ["v.m4s", "a.m4s"])                # ffmpeg 合并
+video_url, audio_url = GetVideo.GetM4sFileUrl("BV1Bu1jzgEaS")  # -> 两个 m4s 直链
+GetVideo.DownloadM4SFile(video_url, "v.m4s")  # 下载视频流
+GetVideo.DownloadM4SFile(audio_url, "a.m4s")  # 下载音频流
+GetVideo.MergeFile("out.mp4", ["v.m4s", "a.m4s"])  # ffmpeg 合并
 ```
 
 ### 2.6 网络会话：共享 `session.session`
@@ -201,6 +201,7 @@ GetVideo.MergeFile("out.mp4", ["v.m4s", "a.m4s"])                # ffmpeg 合并
 
 ```python
 import session as sessionModel
+
 sessionModel.session.set_proxy_mode(sessionModel.ProxyMode.NO_PROXY)  # 例：不走代理
 ```
 
@@ -224,10 +225,10 @@ sessionModel.session.set_proxy_mode(sessionModel.ProxyMode.NO_PROXY)  # 例：�
 ```python
 import session as sessionModel
 
-pool = sessionModel.session.proxy_pool          # 当前代理池（副本）
-sessionModel.session.add_proxy("http://...")    # 追加代理
-sessionModel.session.set_proxy_mode("no_proxy") # 切换模式
-sessionModel.session.current_proxy              # 当前代理 / None
+pool = sessionModel.session.proxy_pool  # 当前代理池（副本）
+sessionModel.session.add_proxy("http://...")  # 追加代理
+sessionModel.session.set_proxy_mode("no_proxy")  # 切换模式
+sessionModel.session.current_proxy  # 当前代理 / None
 ```
 
 ---
