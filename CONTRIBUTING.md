@@ -78,7 +78,7 @@ pip install ruff pytest
 
 ## 代码风格
 
-- 使用 [Ruff](https://docs.astral.sh/ruff/) 检查与格式化，使用 [Black](https://black.readthedocs.io/) 风格（行宽 100）。
+- 使用 [Ruff](https://docs.astral.sh/ruff/) 检查与格式化，行宽 88（Ruff 默认）。
 - 提交前请执行：
 
 ```bash
@@ -86,7 +86,9 @@ ruff check . --fix
 ruff format .
 ```
 
-- 命名使用小写加下划线；模块内部函数以下划线开头表示私有。
+- **CI 会自动修复**：来自本仓库分支的 PR 若存在格式/lint 问题，`Auto Fix` workflow 会自动执行上述命令并把补丁提交回 PR 分支，同时评论提醒作者确认补丁未篡改源代码。来自 fork 的 PR 无法自动回推，需在本地按上述命令修复。
+- `pyproject.toml` 的 `[tool.ruff.lint] ignore` 中已忽略语义等价的改写类规则（如可变默认参数、类型注解现代化），这类写法不影响 CI，交由评审决定。
+- 命名使用小写加下划线；模块内部函数以下划线开头表示私有（公开 API 的既有模块名除外）。
 - 公开的函数、类与方法需要写文档字符串，说明参数与返回值。
 - 平台差异逻辑请收敛在对应平台的适配模块内，不要散落在命令入口中。
 
