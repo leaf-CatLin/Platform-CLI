@@ -275,16 +275,19 @@ def _fake_check_output(calls, results):
 
 
 def test_merge_uses_ffmpeg_next_to_script(tmp_path, monkeypatch):
-    """软件目录下自带 ffmpeg 时直接用它合并，不走系统 PATH。"""
-    # 脚本目录放一个 ffmpeg
+    """目录下有自带 ffmpeg 时直接用它合并，不走系统 PATH。"""
+    # 该目录放一个 ffmpeg（由壳层通过 extra_dirs 传入）
     (tmp_path / _ffmpeg_name()).write_bytes(b"fake")
-    monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
 
     calls = []
     monkeypatch.setattr(
         gv.subprocess, "check_output", _fake_check_output(calls, [b"merged ok"])
     )
-    gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"])
+    gv.merge_file(
+        str(tmp_path / "out.mp4"),
+        ["v.m4s", "a.m4s"],
+        extra_dirs=[str(tmp_path)],
+    )
 
     assert len(calls) == 1
     cmd = calls[0]
@@ -300,17 +303,20 @@ def test_merge_uses_ffmpeg_next_to_script(tmp_path, monkeypatch):
 
 
 def test_merge_finds_ffmpeg_in_bin_subdir(tmp_path, monkeypatch):
-    """软件目录的 bin/ 子目录里也能找到 ffmpeg。"""
+    """给定目录的 bin/ 子目录里也能找到 ffmpeg。"""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / _ffmpeg_name()).write_bytes(b"fake")
-    monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
 
     calls = []
     monkeypatch.setattr(
         gv.subprocess, "check_output", _fake_check_output(calls, [b"ok"])
     )
-    gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s"])
+    gv.merge_file(
+        str(tmp_path / "out.mp4"),
+        ["v.m4s"],
+        extra_dirs=[str(tmp_path)],
+    )
 
     assert calls[0] == [
         str(bin_dir / _ffmpeg_name()),
@@ -386,7 +392,6 @@ def test_merge_version_probe_error_returns(tmp_path, monkeypatch, capsys):
 def test_merge_merge_command_error_returns(tmp_path, monkeypatch, capsys):
     """合并命令执行失败（如 CalledProcessError）时记录错误并返回，不抛出。"""
     (tmp_path / _ffmpeg_name()).write_bytes(b"fake")
-    monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
 
     calls = []
     monkeypatch.setattr(
@@ -396,7 +401,9 @@ def test_merge_merge_command_error_returns(tmp_path, monkeypatch, capsys):
             calls, [subprocess.CalledProcessError(1, ["ffmpeg"], output="bad")]
         ),
     )
-    gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"])
+    gv.MergeFile(
+        str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"], extra_dirs=[str(tmp_path)]
+    )
     assert len(calls) == 1
     assert "执行命令" in capsys.readouterr().out
 

@@ -1,13 +1,33 @@
 # B站模块调用方式
 
 > 本文档介绍如何调用 bilibili 分支提供的功能：**命令行（CLI）调用** 与 **代码（API）调用**。
-> 对应源码：[`main.py`](../main.py)、[`session.py`](../session.py)、[`bilibili/login.py`](../bilibili/login.py)、[`bilibili/user.py`](../bilibili/user.py)、[`bilibili/GetVideo.py`](../bilibili/GetVideo.py)、[`bilibili/__init__.py`](../bilibili/__init__.py)、[`cookiesZIP/`](../cookiesZIP/)。
+> 「核心与壳分离」重构后，业务实现位于内核 [`platform_cli/core/bilibili/`](../platform_cli/core/bilibili/)，
+> 旧的 [`bilibili/`](../bilibili/) 包与 [`session.py`](../session.py)、[`RunTimeConfig.py`](../RunTimeConfig.py)、
+> [`cookiesZIP/`](../cookiesZIP/) 改为兼容 shim，旧导入路径仍可用。
+> 分层结构与依赖规则见 [`docs/architecture.md`](./architecture.md)。
+
+---
+
+## 0. 先看这里：该用哪套 API
+
+| 场景 | 推荐入口 |
+| --- | --- |
+| 命令行使用 | `platform-cli ...`（参数见 [第 1 节](#1-命令行调用)） |
+| 脚本里完成一个动作（含进度回调与结构化返回） | 高层门面 [`platform_cli`](../platform_cli/__init__.py)（见 [2.1](#21-高层门面platform_cli)） |
+| 需要自定义临时目录 / 显式指定 ffmpeg / 只调用其中一步 | 内核模块 [`platform_cli.core.bilibili.video`](../platform_cli/core/bilibili/video.py)（见 [2.4](#24-视频下载内核-apidownload_video)） |
+| 仍在使用旧导入路径 | 兼容 shim `bilibili.*`、`session.*` 等，见 [2.9](#29-旧导入路径兼容-shim) |
+
+门面与内核的 `download_video` 完全等价，按「少写 import」还是「就近控制」来选即可；
+需要接管日志呈现时用 `platform_cli.logs.set_log_sink()`（见 [`docs/architecture.md`](./architecture.md#54-回调协议与安全派发)）。
+
+偏好新代码用内核路径；旧路径会长期保留，但不会再新增能力。
 
 ---
 
 ## 1. 命令行调用
 
-安装后（`pip install -e .`），通过命令 `platform-cli` 或直接运行 `main.py` 调用：
+安装后（`pip install -e .`），通过命令 `platform-cli` 或直接运行 `main.py` 调用。
+命令行的参数解析与终端呈现由壳 [`platform_cli/cli/`](../platform_cli/cli/) 负责，仓库根的 [`main.py`](../main.py) 是入口：
 
 ```
 platform-cli <platform> <--Action,-a> [--login,-l] [--output,-o] [--Download-log] [--proxy] [--url,-u]
@@ -59,13 +79,77 @@ platform-cli bilibili -a DownloadVideo -u BV1Bu1jzgEaS -o video.mp4
 platform-cli bilibili -a GetUserInfo -l cookies.txt --proxy no_proxy
 ```
 
-> **说明**：`url` 已从必填位置参数改为可选的 `--url/-u`，请在新命令中使用 `-u` 传链接（旧写法 `... <url>` 不再支持）。`DownloadVideo` 需要 `-u`；`GetUserInfo`/`DownloadUserInfo` 无需传。`--proxy` 参数会设置共享会话（`session.session`）的代理模式，CLI 手动调用和代码调用用的是同一个会话。若有播放限制，`DownloadVideo` 会优先解析可访问的最高清晰度 DASH m4s 流（登录可解锁 720P 及以上）。
+> **说明**：`url` 已从必填位置参数改为可选的 `--url/-u`，请在新命令中使用 `-u` 传链接（旧写法 `... <url>` 不再支持）。`DownloadVideo` 需要 `-u`；`GetUserInfo`/`DownloadUserInfo` 无需传。`--proxy` 参数会设置共享会话（`platform_cli.core.net.session`）的代理模式，CLI 手动调用和代码调用用的是同一个会话。若有播放限制，`DownloadVideo` 会优先解析可访问的最高清晰度 DASH m4s 流（登录可解锁 720P 及以上）。
+
+### 1.5 与代码调用的关系
+
+命令行只是内核的一层壳：`GetUserInfo` / `DownloadUserInfo` / `DownloadVideo` 三个 Action 分别调用内核的
+`platform_cli.core.bilibili.user.get_user_info`、`platform_cli.core.cookies` 的导出函数、`platform_cli.core.bilibili.video` 的下载函数。
+因此命令行能做的事，代码里都能做；反过来，代码调用还能拿到进度回调与结构化返回值（见 [第 2 节](#2-代码调用)）。
 
 ---
 
 ## 2. 代码调用
 
-### 2.1 登录：`bilibili.login`
+重构后有两级内核入口：**高层门面** `platform_cli`（一个动作一个函数）与**模块级 API** `platform_cli.core.*`（细粒度控制）。
+本章先讲门面，再讲各模块。旧导入路径的兼容说明见 [2.9](#29-旧导入路径兼容-shim)。
+
+### 2.1 高层门面：`platform_cli`
+
+门面把内核各模块的细碎调用组合成「一个动作一个函数」，供 GUI / HTTP / 第三方脚本直接使用。
+导入 `platform_cli` 即可，无需关心 `core` 下的模块划分：
+
+```python
+import platform_cli
+
+# 1) 网络：设置代理模式（影响共享会话，见 3. 代理模式）
+platform_cli.set_proxy_mode("no_proxy")  # auto / auto_with_proxy / no_proxy
+
+# 2) 登录：自动识别 cookies.txt / json / zip / har / dict / JSON 字符串
+cookies = platform_cli.login_auto("cookies.txt")  # 失败返回 {}
+# cookies = platform_cli.login_auto("cookies.zip", "密码")
+# cookies = platform_cli.login_auto({"SESSDATA": "xxx"})
+
+# 3) 用户信息：失败返回 None
+info = platform_cli.get_user_info(cookies)
+if info:
+    print(info.uname, info.mid)
+
+# 4) 下载视频并合并为 mp4（带进度回调，返回 DownloadResult）
+result = platform_cli.download_video(
+    "BV1Bu1jzgEaS",
+    "out/video.mp4",
+    cookies=cookies,
+    on_progress=lambda e: print(e.phase, e.percent),
+)
+print(result.output_path, result.bytes_written)
+
+# 5) 导出 cookies
+platform_cli.export_cookies_txt("out/cookies.txt", cookies)
+platform_cli.export_cookies_zip("out/cookies.zip", cookies, password="可选密码")
+
+# 6) 取本次运行的日志行（壳自行决定落盘位置）
+for line in platform_cli.log_entries():
+    print(line)
+```
+
+| 门面函数 | 说明 | 返回 |
+| --- | --- | --- |
+| `login_auto(source, password=None)` | 自动识别凭证并登录，`source` 可为路径 / dict / JSON 文本 | cookies 字典；失败 `{}` |
+| `get_user_info(cookies)` | 拉取当前登录用户信息（`UserInfo`） | `UserInfo` / `None` |
+| `download_video(source, output, *, cookies=None, on_progress=None, keep_temp=True, temp_dir=None, ffmpeg=None, ffmpeg_dirs=None)` | 下载并合并为 mp4，进度实时透传 | `DownloadResult` |
+| `export_cookies_txt(path, cookies)` | 导出 Mozilla/Netscape 文本 | 写入路径 |
+| `export_cookies_zip(path, cookies, password=None)` | 导出自定义（可选加密）ZIP | 生成路径 |
+| `set_proxy_mode(mode)` | 设置共享会话代理模式 | `None` |
+| `log_entries()` | 返回日志缓冲区副本 | `list[str]` |
+
+门面同时导出类型与 cookies 工具：`ProgressEvent`、`LogEntry`、`DownloadResult`、`ProgressCallback`、`LogCallback`、`ProxyMode`、`build_zip`、`export_zip`、`manifest_json`、`to_mozilla_text`、`write_txt`。
+
+> 门面版 `download_video()` 与 [2.4](#24-视频下载内核-apidownload_video) 的内核 API **完全等价**
+> （参数同名同义、`on_progress` 原样透传、同样返回 `DownloadResult`、同样抛
+> `InputError` / `DownloadError` / `MergeError`），任选其一即可。
+
+### 2.2 登录：`bilibili.login`（内核：`platform_cli.core.bilibili.login`）
 
 统一入口是 `Auto(file)`，根据输入自动分派到具体登录方式：
 
@@ -80,7 +164,8 @@ platform-cli bilibili -a GetUserInfo -l cookies.txt --proxy no_proxy
 | `LoginFromHAR(path)` | HAR 导出文件（`log.entries[].request.cookies` / Cookie 头 / Set-Cookie） | cookies dict / `{}` |
 
 ```python
-import bilibili.login as login
+import bilibili.login as login  # 兼容 shim，等价于下行的内核导入
+# from platform_cli.core.bilibili import login
 
 cookies = login.Auto("cookies.txt")  # 从文件登录
 # cookies = login.Auto("cookies.zip")          # 从自定义 ZIP 登录（无密码）
@@ -91,6 +176,8 @@ if cookies:
     info = login.Auth(cookies)  # 校验并拉取用户信息
     print(info)
 ```
+
+> 门面版等价写法：`platform_cli.login_auto("cookies.txt")`（见 [2.1](#21-高层门面platform_cli)）。
 
 #### 自定义 ZIP 格式说明
 
@@ -105,7 +192,7 @@ if cookies:
 
 导入时 `LoginFromZIP` 会先做 mac 校验（防篡改），再提取 cookies 并走 `Auth` 校验。ZIP 本身为用户自行设置密码：`ZIP.main()` 生成时会用 `input` 询问密码（**留空即为不设置**）。设置了密码的 ZIP 为传统 PKWARE 加密（标准库 zipfile 原生可读），读取端 `LoginFromZIP(path, password=...)` 会自动用该密码解密；未设密码则为明文 ZIP，直接读取。
 
-### 2.2 用户信息：`bilibili.user`
+### 2.3 用户信息：`bilibili.user`（内核：`platform_cli.core.bilibili.user`）
 
 对 nav 接口（`Auth()` 返回的 JSON）做结构化整理，字段含义与 [`docs/B站nav接口字段含义对照表.xlsx`](./B站nav接口字段含义对照表.xlsx) 一致（10 类 46+ 字段）。
 
@@ -126,63 +213,127 @@ if info:
     print(info)  # 人类可读的分组中文文本
 ```
 
-### 2.3 入口：`main.py` 的 `Bilibili_use()`
+### 2.4 视频下载内核 API：`download_video`
 
-CLI 由 `main.main()`（[`main.py`](../main.py)）解析参数填充 `RunTimeConfig.RunTimeConfig` 全局配置，再按平台分发到 `Bilibili_use()`。`Bilibili_use()` 内部有一个**动作注册表 `ACTIONS["BILIBILI"]`**，按 `Action` 分发到对应 handler：
+这是重构后**推荐**的视频下载入口，位于 [`platform_cli/core/bilibili/video.py`](../platform_cli/core/bilibili/video.py)。
+相比旧的 `bilibili.GetVideo.main()`，它**抛出结构化异常**并返回 `DownloadResult`，且支持进度回调，供 GUI / HTTP 等非 CLI 调用方使用。
 
-| Action | handler | 状态 |
+```python
+from platform_cli.core.bilibili.video import download_video
+from platform_cli.events import ProgressEvent
+
+
+def on_progress(event: ProgressEvent) -> None:
+    """一次进度上报：阶段 / 流 / 已下载字节 / 总量 / 百分比。"""
+    if event.percent is not None:
+        print(f"{event.phase} {event.stream} {event.percent:5.1f}%")
+    else:
+        print(f"{event.phase} {event.stream} {event.current}")
+
+
+result = download_video(
+    "BV1Bu1jzgEaS",  # BV 号 / 视频链接 / b23.tv 短链
+    "out/video.mp4",  # 合并后的输出路径
+    cookies=cookies,  # 可选，登录可解锁更高清晰度
+    on_progress=on_progress,  # 可选进度回调
+)
+print(result.output_path, result.bytes_written, f"{result.elapsed:.1f}s")
+```
+
+函数签名：
+
+```text
+download_video(
+    source: str,
+    output: str,
+    *,
+    cookies: dict | None = None,
+    on_progress: ProgressCallback | None = None,
+    keep_temp: bool = True,
+    temp_dir: str | None = None,
+    ffmpeg: str | None = None,
+    ffmpeg_dirs: list[str] | None = None,
+) -> DownloadResult
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `source` | BV 号 / 视频链接 / b23.tv 短链 |
+| `output` | 合并后的输出文件路径 |
+| `cookies` | 可选登录 cookies（解锁更高清晰度） |
+| `on_progress` | 进度回调，实时上报 `resolving` / `downloading` / `merging` / `done` |
+| `keep_temp` | 是否保留临时 m4s 分片（默认保留，便于排错） |
+| `temp_dir` | 自定义临时目录；默认为 `<output 所在目录>/~.tmp~` |
+| `ffmpeg` | 显式指定 ffmpeg 可执行文件；默认自动探测 |
+| `ffmpeg_dirs` | 额外搜索 ffmpeg 的目录（如壳所在目录自带的 ffmpeg） |
+
+抛出异常：`InputError`（无法识别 BV 号）、`DownloadError`（取流或下载失败，带 `stage`）、`MergeError`（合并失败）。
+
+**进度事件序列**：
+
+| 阶段 | 触发时机 | `stream` |
 | --- | --- | --- |
-| `GetUserInfo` | 查看用户信息（`bilibili.user.get_user_info`） | ✅ 已实现 |
-| `DownloadUserInfo` | 导出登录 cookies（`cookiesZIP.OutputCookies()`，交互选 txt/ZIP） | ✅ 已实现 |
-| `DownloadVideo` | 下载视频 m4s 流并 ffmpeg 合并为 mp4（`bilibili.GetVideo.main`） | ✅ 已实现 |
-| `Publish` / `Delete` / `View` / `Search` | 发布 / 删除 / 查看 / 搜索 | 🔲 预留（见 2.4） |
+| `resolving` | 识别出 BV 号后 | 空 |
+| `downloading` | 下载视频流 / 音频流，每个分块上报一次 | `video` / `audio` |
+| `merging` | 开始 ffmpeg 合并 | `merge` |
+| `done` | 合并完成，返回结果前 | 空 |
 
-代码里等价调用：
+**返回值 `DownloadResult`**（来自 [`platform_cli/events.py`](../platform_cli/events.py)）：
 
-```python
-import RunTimeConfig
-import main as cli_main
+| 字段 | 说明 |
+| --- | --- |
+| `output_path` | 合并后的输出文件路径 |
+| `temp_dir` | 临时目录（保存 m4s 分片） |
+| `streams` | 各流的分片路径，如 `{"video": ..., "audio": ...}` |
+| `elapsed` | 耗时（秒） |
+| `bytes_written` | 下载总字节数 |
 
-RunTimeConfig.RunTimeConfig.platform = "bilibili"
-RunTimeConfig.RunTimeConfig.Action = "GetUserInfo"
-RunTimeConfig.RunTimeConfig.login = "cookies.txt"  # 或 cookies 字典
-RunTimeConfig.RunTimeConfig.output = "out/user_info.json"
-cli_main.Bilibili_use()
-```
+`result.to_dict()` 可转为可直接序列化的字典，便于写 JSON 或返回给前端。
 
-### 2.4 新增接口（预留发布/删除/查看/搜索等）
+### 2.5 视频下载的细粒度函数
 
-新接口只需两步接入，**无需修改 `main.py`**：
-
-1. 在 `bilibili/` 下实现 handler（如 `publish.py` 的 `main()`，登录态从 `RunTimeConfig.RunTimeConfig.cookies` 读取）；
-2. 在 `main.py` 的 `ACTIONS["BILIBILI"]` 注册表中加一行：
-
-```python
-ACTIONS = {
-    "BILIBILI": {
-        "GetUserInfo": _Bilibili_get_user_info,
-        "DownloadUserInfo": _Bilibili_download_user_info,
-        "DownloadVideo": _Bilibili_download_video,
-        "Publish": publish.main,  # 新增：发布（handler 用 RunTimeConfig.cookies）
-        # ...
-    }
-}
-```
-
-注册后 `platform-cli bilibili -a Publish ...` 即可直接调用；未知/空 Action 会自动提示支持列表（`platform-cli bilibili -a Bogus` 会列出可用操作）。
-
-### 2.5 视频下载：`bilibili.GetVideo`
-
-获取 B 站视频的 DASH m4s 直链、下载并（可选）合并为 mp4：
+同一内核模块还提供更底层的函数，便于分步控制或自行编排流程：
 
 | 函数 | 说明 |
 | --- | --- |
-| `main(Bvid, OutputPath, cookies={})` | 一键流程：取 m4s 直链 → 逐个下载到 `OutputPath/~.tmp~/` → ffmpeg 合并为 `OutputPath`（`OutputPath` 传目录时会在该目录生成 `~.tmp~` 子目录） |
-| `GetM4sFileUrl(Bvid, cookies={})` | 返回 `(视频m4s URL, 音频m4s URL)`；失败时对应位置为 `""`。内部先经 `x/web-interface/view` 取首个分P `cid`，再调 `x/player/playurl`（`fnval=4048` DASH 分离模式） |
-| `DownloadM4SFile(url, OutputPath, cookies={})` | 流式下载单个 m4s 文件到 `OutputPath`（带 `Referer: https://www.bilibili.com` 防盗链头） |
-| `MergeFile(output, filelist)` | 用 ffmpeg 把列表内多个 m4s 合并为 `output`（优先找脚本目录下/`bin/` 子目录的 ffmpeg，找不到再回退系统 PATH；`-i` 依次追加，最终 `ffmpeg -i v.m4s -i a.m4s output.mp4`） |
+| `resolve_bvid(source)` | 识别输入并返回 BV 号；无法识别时抛 `InputError` |
+| `GetM4sFileUrlCandidates(Bvid, cookies=None)` | 返回 `(视频候选 URL 列表, 音频候选 URL 列表)`，主地址在首位、`backupUrl` 依次备选；失败时对应为空列表 |
+| `GetM4sFileUrl(Bvid, cookies=None)` | 返回 `(视频m4s URL, 音频m4s URL)`，即上者的首个地址；失败时对应为 `""` |
+| `DownloadM4SFile(url, OutputPath, cookies=None, fallback_urls=None, on_progress=None, stream="")` | 流式下载单个 m4s；主地址失败时依次尝试 `fallback_urls`；返回写入字节数。旧接口，失败抛底层异常 |
+| `download_m4s(url, path, *, cookies=None, fallback_urls=None, on_progress=None, stream="")` | 上者的结构化封装，返回 `DownloadResult`；全部候选失败时抛 `DownloadError` |
+| `find_ffmpeg(extra_dirs=None)` | 定位 ffmpeg：先查给定目录（含其 `bin/` 子目录），再查系统 `PATH`；找不到返回 `None` |
+| `merge_file(output, filelist, ffmpeg=None, extra_dirs=None)` | 用 ffmpeg 合并分片，返回输出路径；ffmpeg 缺失或执行出错抛 `MergeError` |
+| `MergeFile(output, filelist, ffmpeg=None)` | 旧接口，内部调用 `merge_file`，失败时**记录日志并返回**而不抛异常，保持既有 CLI 行为 |
+| `main(Bvid, OutputPath, cookies=None)` | 旧的「取流 → 下载 → 合并」一键流程，失败只记日志不抛异常 |
 
-网络请求均走共享会话（`session.session`），Referer 精确到 `https://www.bilibili.com/video/{bvid}`。合并需要本机可用的 `ffmpeg` 可执行文件。接口细节见 [`docs/bilibili-mp4.md`](./bilibili-mp4.md)。
+```python
+from platform_cli.core.bilibili.video import (
+    GetM4sFileUrlCandidates,
+    download_m4s,
+    merge_file,
+    resolve_bvid,
+)
+
+bvid = resolve_bvid("https://www.bilibili.com/video/BV1Bu1jzgEaS/")
+video_urls, audio_urls = GetM4sFileUrlCandidates(bvid)
+
+v = download_m4s(
+    video_urls[0], "~.tmp~/0.m4s", fallback_urls=video_urls[1:], stream="video"
+)
+a = download_m4s(
+    audio_urls[0], "~.tmp~/1.m4s", fallback_urls=audio_urls[1:], stream="audio"
+)
+
+merge_file("out.mp4", [v.output_path, a.output_path])
+```
+
+> 取流时 `Referer` 设为 `https://www.bilibili.com/video/{bvid}`（view / playurl 接口要求）；
+> 下载 m4s 分片前会重置为 `https://www.bilibili.com`（防盗链）。请求头挂在共享会话上。
+> 合并需要本机可用的 `ffmpeg` 可执行文件。接口字段细节见 [`docs/bilibili-mp4.md`](./bilibili-mp4.md)。
+
+#### 旧入口 `bilibili.GetVideo` / `main()`
+
+[`bilibili/GetVideo.py`](../bilibili/GetVideo.py) 是兼容 shim，转发到同一内核模块，旧函数名（CamelCase）保持不变：
 
 ```python
 import bilibili.GetVideo as GetVideo
@@ -193,26 +344,80 @@ GetVideo.DownloadM4SFile(audio_url, "a.m4s")  # 下载音频流
 GetVideo.MergeFile("out.mp4", ["v.m4s", "a.m4s"])  # ffmpeg 合并
 ```
 
-### 2.6 网络会话：共享 `session.session`
+`main(Bvid, OutputPath, cookies=None)` 会把分片下载到 `<OutputPath 所在目录>/~.tmp~/`，
+再合并为 `OutputPath`；无法识别 BV 号或取流失败时**只记录日志并返回**，不抛异常。
 
-网络核心独立成模块 [`session.py`](../session.py)：`Session` 类（继承 `requests.Session`）+ 模块级共享实例 `session`。`bilibili/login.py` 的 `session`、`bilibili/GetVideo.py` 的 `session` **都是同一个共享会话**（`session.session`），所有 B 站请求都走它。
+### 2.6 网络会话：共享会话
 
-- 设置代理模式（CLI 也会调用，代码里可手动控制）：
+网络内核位于 [`platform_cli/core/net.py`](../platform_cli/core/net.py)：`Session` 类（继承 `requests.Session`）+ 模块级共享实例 `session`。
+`platform_cli.core.bilibili.login` 与 `platform_cli.core.bilibili.video` 里的 `session` **都是同一个共享会话**，所有 B 站请求都走它。
+
+旧模块 [`session.py`](../session.py) 是指向它的兼容 shim，导入仍是同一个对象，所以两种写法等价：
 
 ```python
-import session as sessionModel
+from platform_cli.core import net  # 新路径（推荐）
+# import session as net                # 旧路径，等价
 
-sessionModel.session.set_proxy_mode(sessionModel.ProxyMode.NO_PROXY)  # 例：不走代理
+net.session.set_proxy_mode(net.ProxyMode.NO_PROXY)  # 例：不走代理
 ```
 
-- 代理池配置：环境变量 `PLATFORM_CLI_PROXIES`（空格/逗号/分号分隔多个代理），或在 `session.py` 的 `proxy_pool` 列表中直接追加。
-- 各平台"跨域"请求头（如 bilibili 的 `Referer`）挂在共享会话实例的 `headers` 上；`bilibili.login.Use()` 会把 `Referer` 重置为 `https://www.bilibili.com`。
+- 代理池配置：环境变量 `PLATFORM_CLI_PROXIES`（空格/逗号/分号分隔多个代理），或在 `platform_cli/core/net.py` 的 `proxy_pool` 列表中直接追加（旧 `session.proxy_pool` 指向同一列表）。
+- 各平台"跨域"请求头（如 bilibili 的 `Referer`）挂在共享会话实例的 `headers` 上；`login.Use()` 会把 `Referer` 重置为 `https://www.bilibili.com`。
+
+**接管日志呈现**：日志默认 `print` 到 stdout 并存入缓冲区。注册回调后，每条日志还会以
+`LogEntry` 派发给你的壳（打印与缓冲保留，回调异常被隔离）：
+
+```python
+from platform_cli.logs import set_log_sink
+
+set_log_sink(lambda entry: panel.append(entry.format()))  # 接管
+# set_log_sink(None)                                      # 恢复默认
+```
+
+### 2.7 命令行入口
+
+CLI 壳位于 [`platform_cli/cli/`](../platform_cli/cli/)，负责终端参数解析、帮助输出、动作分发与结果呈现；
+仓库根的 [`main.py`](../main.py) 是控制台脚本 `platform-cli` 的入口。内核不感知终端呈现方式。
+
+壳把解析到的参数交给内核，再由内核返回结果或抛出 `platform_cli.errors` 中的异常，由壳转成终端提示。
+当前已实现的动作为 `GetUserInfo` / `DownloadUserInfo` / `DownloadVideo`（参数与示例见 [第 1 节](#1-命令行调用)）。
+
+由于壳只做「取参数 → 调内核 → 呈现结果」，同一套内核能力也可以由其他壳（GUI、HTTP）复用，见 [`docs/architecture.md`](./architecture.md)。
+
+### 2.8 新增接口（预留发布/删除/查看/搜索等）
+
+新增平台能力时，业务逻辑进内核，终端呈现留在壳里，两边分开：
+
+1. 在内核 `platform_cli/core/` 下实现业务模块，失败时抛 `platform_cli.errors` 中的结构化异常；
+2. 需要上报进度时接收 `on_progress` 参数，并用 `emit_progress` 派发 `ProgressEvent`（参考 `core/bilibili/video.py`）；日志用 `platform_cli.logs.log()` 记录，壳侧会自动收到；
+3. 在壳中为新动作做终端侧的参数与呈现接线（壳侧改动，不影响内核）；
+4. 同步更新本文档与 [`docs/Platform.md`](./Platform.md)。
+
+分层要求与依赖方向规则见 [`docs/architecture.md`](./architecture.md)。
+
+### 2.9 旧导入路径兼容 shim
+
+重构保留了全部旧导入路径，下列模块只做转发，行为与新内核一致：
+
+| 旧路径 | 转发到 |
+| --- | --- |
+| `session.py` | `platform_cli.core.net` |
+| `RunTimeConfig.py` | `platform_cli.logs`（另有已废弃的全局配置类，仅为兼容保留） |
+| `bilibili/login.py` | `platform_cli.core.bilibili.login` |
+| `bilibili/user.py` | `platform_cli.core.bilibili.user` |
+| `bilibili/GetVideo.py` | `platform_cli.core.bilibili.video` |
+| `cookiesZIP/cookiesTXT.py` | `platform_cli.core.cookies.txt` |
+| `cookiesZIP/ZIP.py` | `platform_cli.core.cookies.zip` |
+
+旧包里的 `OutputCookies()`、`cookiesTXT.main()`、`ZIP.main()` 等**交互式**接口也保留了，但它们读取 `RunTimeConfig` 全局状态并用 `input()` 询问，
+仅供历史脚本使用；新代码请调用内核的纯函数并通过参数传入路径、cookies 与密码。旧路径不会新增能力。
 
 ---
 
 ## 3. 代理模式
 
-代理模式常量定义在 [`session.py`](../session.py) 的 `ProxyMode` 类，作用于共享会话 `session.session`（`--proxy` 参数、`set_proxy_mode()` 均设置它）：
+代理模式常量定义在内核 `platform_cli/core/net.py` 的 `ProxyMode` 类（旧 [`session.py`](../session.py) 指向同一对象），
+作用于共享会话 `platform_cli.core.net.session`（`--proxy` 参数、`platform_cli.set_proxy_mode()` 均设置它）：
 
 | 模式 | 常量 | 行为 |
 | --- | --- | --- |
@@ -220,22 +425,26 @@ sessionModel.session.set_proxy_mode(sessionModel.ProxyMode.NO_PROXY)  # 例：�
 | `auto_with_proxy` | `ProxyMode.AUTO_WITH_PROXY` | 有代理就走，没代理就不走（不自动切换） |
 | `no_proxy` | `ProxyMode.NO_PROXY` | 禁用代理，直连 |
 
-代理池来源：`session.py` 的模块级 `proxy_pool` 列表 + 环境变量 `PLATFORM_CLI_PROXIES`（空格/逗号/分号分隔）+ `HTTP(S)_PROXY`（自动去重；`trust_env=False`，不经系统代理）。可用 `session.add_proxy("http://127.0.0.1:7890")` 运行时追加。模式切换、代理切换都会打印日志。
+代理池来源：内核 `platform_cli/core/net.py` 的模块级 `proxy_pool` 列表（旧 `session.proxy_pool` 指向同一列表） + 环境变量 `PLATFORM_CLI_PROXIES`（空格/逗号/分号分隔）+ `HTTP(S)_PROXY`（自动去重；`trust_env=False`，不经系统代理）。可用 `session.add_proxy("http://127.0.0.1:7890")` 运行时追加。模式切换、代理切换都会打印日志。
 
 ```python
-import session as sessionModel
+from platform_cli.core import net  # 新路径（推荐）
+# import session as net                # 旧路径，等价
 
-pool = sessionModel.session.proxy_pool  # 当前代理池（副本）
-sessionModel.session.add_proxy("http://...")  # 追加代理
-sessionModel.session.set_proxy_mode("no_proxy")  # 切换模式
-sessionModel.session.current_proxy  # 当前代理 / None
+pool = net.session.proxy_pool  # 当前代理池（副本）
+net.session.add_proxy("http://...")  # 追加代理
+net.session.set_proxy_mode("no_proxy")  # 切换模式
+net.session.current_proxy  # 当前代理 / None
 ```
+
+`platform_cli.set_proxy_mode(mode)` 是上述 `net.session.set_proxy_mode(mode)` 的便捷转发。
 
 ---
 
 ## 4. 相关文档
 
 - 平台总览：[`docs/Platform.md`](./Platform.md)
+- 内核与壳的分层结构、依赖规则、事件与异常模型：[`docs/architecture.md`](./architecture.md)
 - B 站 DASH m4s 接口（playurl）字段说明：[`docs/bilibili-mp4.md`](./bilibili-mp4.md)
 - nav 接口字段含义对照表：[`docs/B站nav接口字段含义对照表.xlsx`](./B站nav接口字段含义对照表.xlsx)
 - 主 README：[`README.md`](../README.md)

@@ -89,20 +89,40 @@ def download_video(
     *,
     cookies: dict | None = None,
     on_progress: ProgressCallback | None = None,
-) -> None:
+    keep_temp: bool = True,
+    temp_dir: str | None = None,
+    ffmpeg: str | None = None,
+    ffmpeg_dirs: list[str] | None = None,
+) -> DownloadResult:
     """
-    下载 bilibili 视频并合并为 mp4。
+    下载 bilibili 视频并合并为 mp4，实时透传进度。
 
-    .. note::
-        进度回调（``on_progress``）与结构化 :class:`DownloadResult` 返回值将在
-        下一阶段（PR2）接入；当前签名已预留该参数，传入会被忽略。
+    失败时抛出结构化异常（见 :mod:`platform_cli.errors`），便于 GUI / HTTP 等
+    调用方按类型分别处理。
 
     :param source: BV 号 / 视频链接 / b23.tv 短链
     :param output: 输出 mp4 路径
-    :param cookies: 可选登录 cookies
-    :param on_progress: 预留的进度回调（PR2 生效）
+    :param cookies: 可选登录 cookies（解锁更高清晰度）
+    :param on_progress: 进度回调，实时收到 resolving/downloading/merging/done
+    :param keep_temp: 是否保留临时 m4s 分片（默认保留，便于排错）
+    :param temp_dir: 自定义临时目录；默认为输出目录下的 ``~.tmp~``
+    :param ffmpeg: 显式指定 ffmpeg 可执行文件
+    :param ffmpeg_dirs: 额外搜索 ffmpeg 的目录（如自带 ffmpeg 的程序目录）
+    :return: :class:`DownloadResult`
+    :raises InputError: 无法识别 BV 号
+    :raises DownloadError: 取流或下载失败
+    :raises MergeError: 合并失败
     """
-    video.main(source, output, cookies)
+    return video.download_video(
+        source,
+        output,
+        cookies=cookies,
+        on_progress=on_progress,
+        keep_temp=keep_temp,
+        temp_dir=temp_dir,
+        ffmpeg=ffmpeg,
+        ffmpeg_dirs=ffmpeg_dirs,
+    )
 
 
 def export_cookies_txt(path: str, cookies: dict) -> str:

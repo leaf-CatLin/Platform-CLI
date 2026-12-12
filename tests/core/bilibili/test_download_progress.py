@@ -116,7 +116,9 @@ def test_download_video_emits_phase_sequence(tmp_path, monkeypatch):
         return 10
 
     monkeypatch.setattr(video, "DownloadM4SFile", fake_download)
-    monkeypatch.setattr(video, "merge_file", lambda out, files, ffmpeg=None: out)
+    monkeypatch.setattr(
+        video, "merge_file", lambda out, files, ffmpeg=None, extra_dirs=None: out
+    )
 
     result = video.download_video(
         "BV1Bu1jzgEaS",
@@ -150,7 +152,9 @@ def test_download_video_reports_both_streams(tmp_path, monkeypatch):
         return 5
 
     monkeypatch.setattr(video, "DownloadM4SFile", fake_download)
-    monkeypatch.setattr(video, "merge_file", lambda out, files, ffmpeg=None: out)
+    monkeypatch.setattr(
+        video, "merge_file", lambda out, files, ffmpeg=None, extra_dirs=None: out
+    )
 
     result = video.download_video(
         "BV1Bu1jzgEaS", str(tmp_path / "out.mp4"), on_progress=events.append
@@ -170,7 +174,9 @@ def test_download_video_result_to_dict(tmp_path, monkeypatch):
         "DownloadM4SFile",
         lambda *a, **k: pathlib.Path(a[1]).write_bytes(b"x") or 1,
     )
-    monkeypatch.setattr(video, "merge_file", lambda out, files, ffmpeg=None: out)
+    monkeypatch.setattr(
+        video, "merge_file", lambda out, files, ffmpeg=None, extra_dirs=None: out
+    )
 
     result = video.download_video("BV1Bu1jzgEaS", str(tmp_path / "out.mp4"))
     data = result.to_dict()
@@ -221,7 +227,7 @@ def test_download_video_merge_failure_raises_merge_error(tmp_path, monkeypatch):
         lambda *a, **k: pathlib.Path(a[1]).write_bytes(b"x") or 1,
     )
 
-    def boom(out, files, ffmpeg=None):
+    def boom(out, files, ffmpeg=None, extra_dirs=None):
         raise MergeError("ffmpeg 挂了")
 
     monkeypatch.setattr(video, "merge_file", boom)

@@ -307,7 +307,12 @@ def find_ffmpeg(extra_dirs: list[str] | None = None) -> str | None:
     return "ffmpeg" if version is not None else None
 
 
-def MergeFile(output, filelist, ffmpeg: str | None = None):
+def MergeFile(
+    output,
+    filelist,
+    ffmpeg: str | None = None,
+    extra_dirs: list[str] | None = None,
+):
     """
     用 ffmpeg 把音视频分片合并为输出文件。
 
@@ -316,26 +321,33 @@ def MergeFile(output, filelist, ffmpeg: str | None = None):
 
     :param output: 输出文件路径
     :param filelist: 输入分片路径列表
-    :param ffmpeg: 显式指定 ffmpeg 命令；默认按「脚本目录 > 系统 PATH」探测
+    :param ffmpeg: 显式指定 ffmpeg 命令；默认自动探测
+    :param extra_dirs: 额外搜索目录（如壳所在目录自带的 ffmpeg）
     """
     try:
-        merge_file(output, filelist, ffmpeg=ffmpeg)
+        merge_file(output, filelist, ffmpeg=ffmpeg, extra_dirs=extra_dirs)
     except MergeError as exc:
         log(str(exc), "Error")
 
 
-def merge_file(output, filelist, ffmpeg: str | None = None) -> str:
+def merge_file(
+    output,
+    filelist,
+    ffmpeg: str | None = None,
+    extra_dirs: list[str] | None = None,
+) -> str:
     """
     用 ffmpeg 把音视频分片合并为输出文件（失败抛结构化异常）。
 
     :param output: 输出文件路径
     :param filelist: 输入分片路径列表
     :param ffmpeg: 显式指定 ffmpeg 命令；默认自动探测
+    :param extra_dirs: 额外搜索目录（如壳所在目录自带的 ffmpeg）
     :return: 输出文件路径
     :raises MergeError: ffmpeg 缺失或合并失败
     """
     if ffmpeg is None:
-        ffmpeg = find_ffmpeg([str(pathlib.Path(sys.argv[0]).resolve().parent)])
+        ffmpeg = find_ffmpeg(extra_dirs)
     if not ffmpeg:
         raise MergeError("未找到可用的 ffmpeg，请安装后重试")
 
@@ -408,6 +420,7 @@ def download_video(
     keep_temp: bool = True,
     temp_dir: str | None = None,
     ffmpeg: str | None = None,
+    ffmpeg_dirs: list[str] | None = None,
 ) -> DownloadResult:
     """
     下载 bilibili 视频（DASH m4s 音视频分离）并合并为 mp4。
@@ -422,6 +435,7 @@ def download_video(
     :param keep_temp: 是否保留临时 m4s 分片（默认保留，便于排错）
     :param temp_dir: 自定义临时目录；默认为 ``<output 所在目录>/~.tmp~``
     :param ffmpeg: 显式指定 ffmpeg 可执行文件
+    :param ffmpeg_dirs: 额外搜索目录（壳可传入自带 ffmpeg 的目录）
     :return: :class:`DownloadResult`
     :raises InputError: 无法识别 BV 号
     :raises DownloadError: 取流或下载失败
@@ -481,7 +495,7 @@ def download_video(
         )
 
     emit_progress(on_progress, ProgressEvent.make("merging", stream="merge"))
-    merge_file(output, list(streams.values()), ffmpeg=ffmpeg)
+    merge_file(output, list(streams.values()), ffmpeg=ffmpeg, extra_dirs=ffmpeg_dirs)
 
     if not keep_temp:
         shutil.rmtree(tmp_dir, ignore_errors=True)

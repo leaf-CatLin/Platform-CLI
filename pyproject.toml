@@ -17,6 +17,7 @@ packages = [
     "bilibili",
     "cookiesZIP",
     "platform_cli",
+    "platform_cli.cli",
     "platform_cli.core",
     "platform_cli.core.bilibili",
     "platform_cli.core.cookies",
