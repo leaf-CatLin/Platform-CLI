@@ -189,5 +189,19 @@
 2. `backupUrl`是备用CDN节点，如果`baseUrl`网络卡顿、访问403，可以循环尝试备用链接数组。
 3. 该接口为B站网页端内部接口，无公开官方文档，接口字段、参数未来可能变更。
 
+## 8. 代码实现对照（`bilibili/GetVideo.py`）
+
+| 接口/行为 | 代码位置 |
+| --- | --- |
+| 取首个分P `cid`（`x/web-interface/view`） | `GetM4sFileUrl` 内 `_get_cid(_Bvid, _cookies)` |
+| 拼 `fnval=4048` DASH 参数请求 playurl | `GetM4sFileUrl` 主流程（`fnval: 4048, fnver: 0`） |
+| 从 `dash.video[0]`/`dash.audio[0]` 取直链（`baseUrl` 优先，失败回退 `backupUrl[0]`） | `GetM4sFileUrl` 内 `_pick_url(stream)` |
+| 防盗链请求头（`Referer: https://www.bilibili.com/video/{bvid}` + 浏览器 UA） | `GetM4sFileUrl` 内 `_use_bilibili_headers(_Bvid)`；下载时 `DownloadM4SFile`（Referer 用根域 `https://www.bilibili.com`） |
+| 匿名拿不到 720P（id=64）轨道 → 返回空字符串 | `_pick_url` 对空流返回 `""`，上层 `GetM4sFileUrl` 返回 `("", "")` |
+| 下载 m4s（应对第 4 条：m4s 不能裸访问，须带 Referer） | `DownloadM4SFile(url, OutputPath, cookies)`（`stream=True` 分块写盘） |
+| 合并分离的音视频 m4s 为 mp4（第 5 条限制） | `MergeFile(output, filelist)`（ffmpeg：`-i v.m4s -i a.m4s output.mp4`；优先脚本目录/`bin/`，回退系统 PATH） |
+
+完整调用方式见 [bilibili.md](./bilibili.md) 的 [2.5 视频下载](#25-视频下载bilibiligetvideo)。
+
 > 
 > 合规提示：该文档仅用于技术学习研究；禁止用于爬虫批量下载、二次分发视频，遵守Bilibili用户协议。

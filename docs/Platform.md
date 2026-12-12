@@ -13,7 +13,7 @@
 
 # B站
 站点: [哔哩哔哩](https://www.bilibili.com)  
-状态: 规划中  
+状态: 已实现（用户信息 / cookies 导出 / 视频 DASH m4s 下载合并）  
 范围: 视频、用户与评论相关命令  
 完成者: [leaf-CatLin](https://github.com/leaf-Catlin)  
 文档: [./bilibili.md](./bilibili.md)  
