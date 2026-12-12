@@ -7,6 +7,7 @@
 - 设置 Referer 头、透传 cookies、失败安全返回 ("", "")
 """
 
+import pathlib
 import subprocess
 import sys
 
@@ -459,4 +460,123 @@ def test_main_rejects_unrecognized_input(tmp_path, monkeypatch):
         gv, "GetM4sFileUrl", lambda *a, **k: called.append(a) or ("", "")
     )
     gv.main("https://www.bilibili.com/", str(tmp_path / "out.mp4"))
+    assert called == []
+
+
+# ---------- m4s 候选直链与下载回退 ----------
+
+
+def test_get_m4s_url_candidates_prefers_base_and_backup(monkeypatch):
+    """GetM4sFileUrl 返回主地址，GetM4sFileUrlCandidates 返回完整候选链。"""
+    view_payload = {"code": 0, "data": {"pages": [{"cid": 1}]}}
+    play_payload = {
+        "code": 0,
+        "data": {
+            "dash": {
+                "video": [
+                    {
+                        "baseUrl": "https://v1.m4s",
+                        "backupUrl": ["https://v2.m4s", "https://v3.m4s"],
+                    }
+                ],
+                "audio": [
+                    {"baseUrl": "https://a1.m4s", "backupUrl": ["https://a2.m4s"]}
+                ],
+            }
+        },
+    }
+
+    def fake_get(url, **kwargs):
+        return FakeResponse(
+            view_payload if "web-interface/view" in url else play_payload
+        )
+
+    monkeypatch.setattr(gv.session, "get", fake_get)
+    assert gv.GetM4sFileUrl("BV1") == ("https://v1.m4s", "https://a1.m4s")
+    assert gv.GetM4sFileUrlCandidates("BV1") == (
+        ["https://v1.m4s", "https://v2.m4s", "https://v3.m4s"],
+        ["https://a1.m4s", "https://a2.m4s"],
+    )
+
+
+def test_get_m4s_url_candidates_empty_on_failure(monkeypatch):
+    """接口失败时候选列表为空。"""
+
+    def fake_get(url, **kwargs):
+        return FakeResponse({"code": -404})
+
+    monkeypatch.setattr(gv.session, "get", fake_get)
+    assert gv.GetM4sFileUrlCandidates("BV1") == ([], [])
+
+
+def test_download_m4s_falls_back_on_connect_timeout(tmp_path, monkeypatch):
+    """主地址连接超时后回退到备用地址并成功写入文件。"""
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        if url == "https://primary/v.m4s":
+            raise requests.exceptions.ConnectTimeout("timed out")
+        return FakeStreamResponse([b"payload"])
+
+    monkeypatch.setattr(gv.session, "get", fake_get)
+    out = tmp_path / "v.m4s"
+    gv.DownloadM4SFile(
+        "https://primary/v.m4s", str(out), fallback_urls=["https://backup/v.m4s"]
+    )
+    assert out.read_bytes() == b"payload"
+    assert calls == ["https://primary/v.m4s", "https://backup/v.m4s"]
+
+
+def test_download_m4s_all_candidates_fail_raises(tmp_path, monkeypatch):
+    """所有候选地址都失败时抛出最后一次异常。"""
+
+    def fake_get(url, **kwargs):
+        raise requests.exceptions.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(gv.session, "get", fake_get)
+    with pytest.raises(requests.exceptions.ConnectTimeout):
+        gv.DownloadM4SFile(
+            "https://primary/v.m4s",
+            str(tmp_path / "v.m4s"),
+            fallback_urls=["https://backup/v.m4s"],
+        )
+
+
+def test_main_downloads_candidates_and_merges(tmp_path, monkeypatch):
+    """main 使用候选链下载，并按实际文件列表合并（不再多算一个临时文件）。"""
+    monkeypatch.setattr(
+        gv,
+        "GetM4sFileUrlCandidates",
+        lambda *a, **k: (["https://v1", "https://v2"], ["https://a1", "https://a2"]),
+    )
+    downloads = []
+
+    def fake_download(url, out, cookies=None, fallback_urls=None):
+        downloads.append((url, list(fallback_urls or [])))
+        pathlib.Path(out).parent.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(out).write_bytes(b"x")
+
+    monkeypatch.setattr(gv, "DownloadM4SFile", fake_download)
+    merged = []
+    monkeypatch.setattr(
+        gv, "MergeFile", lambda out, files: merged.append((out, list(files)))
+    )
+
+    gv.main("BV1Bu1jzgEaS", str(tmp_path / "out.mp4"))
+
+    assert downloads == [
+        ("https://v1", ["https://v2"]),
+        ("https://a1", ["https://a2"]),
+    ]
+    assert len(merged) == 1
+    assert len(merged[0][1]) == 2  # 只合并实际下载的视频/音频两个文件
+
+
+def test_main_returns_when_no_candidates(tmp_path, monkeypatch):
+    """拿不到候选直链时 main 直接返回，不尝试下载。"""
+    monkeypatch.setattr(gv, "GetM4sFileUrlCandidates", lambda *a, **k: ([], []))
+    called = []
+    monkeypatch.setattr(gv, "DownloadM4SFile", lambda *a, **k: called.append(a))
+    gv.main("BV1Bu1jzgEaS", str(tmp_path / "out.mp4"))
     assert called == []
