@@ -62,7 +62,8 @@ def test_cli_invalid_proxy_rejected(monkeypatch):
 def test_cli_url_optional(monkeypatch):
 	"""url 现在可选：GetUserInfo 这类操作不再需要传无意义的链接。"""
 	calls = []
-	monkeypatch.setattr(bilibili_main, "main", lambda: calls.append(1))
+	# 用户重构后 ACTIONS 分发已移至 main.Bilibili_use()（原 bilibili.main）
+	monkeypatch.setattr(cli_main, "Bilibili_use", lambda: calls.append(1))
 	monkeypatch.setattr(sys, "argv", ["platform-cli", "bilibili", "-a", "GetUserInfo"])
 	cli_main.main()
 	assert RunTimeConfig.RunTimeConfig.url == ""

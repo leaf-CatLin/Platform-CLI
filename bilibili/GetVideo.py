@@ -8,20 +8,6 @@ def _use_bilibili_headers(Bvid: str):
 	if not session.headers.get("User-Agent"):
 		session.headers["User-Agent"] = RunTimeConfig.headers["User-Agent"]
 
-def _get_cid(Bvid: str, cookies: dict = {}) -> str:
-	"""从 /x/web-interface/view 获取 BVID 的首个分P cid。"""
-	url = "https://api.bilibili.com/x/web-interface/view"
-	params = {"bvid": Bvid}
-	_use_bilibili_headers(Bvid)
-	resp = session.get(url, params=params, cookies=cookies)
-	data = resp.json()
-	if data.get("code") != 0:
-		return ""
-	pages = data.get("data", {}).get("pages", [])
-	if not pages:
-		return ""
-	return str(pages[0].get("cid", ""))
-
 def _pick_url(stream: dict) -> str:
 	"""从 dash 流对象(baseUrl 优先，失败用 backupUrl 第一个)取可用 URL。"""
 	if not stream:
@@ -42,6 +28,21 @@ def GetM4sFileUrl(Bvid: str, cookies: dict = {}) -> tuple[str, str]:
 	:param cookies: 可选登录 Cookie（dict），用于解锁更高清晰度
 	:return: (视频m4s URL, 音频m4s URL)；失败时对应位置为空字符串
 	"""
+	
+	def _get_cid(_Bvid: str, _cookies: dict = {}) -> str:
+		"""从 /x/web-interface/view 获取 BVID 的首个分P cid。"""
+		url = "https://api.bilibili.com/x/web-interface/view"
+		params = {"bvid": _Bvid}
+		_use_bilibili_headers(_Bvid)
+		resp = session.get(url, params=params, cookies=_cookies)
+		data = resp.json()
+		if data.get("code") != 0:
+			return ""
+		pages = data.get("data", {}).get("pages", [])
+		if not pages:
+			return ""
+		return str(pages[0].get("cid", ""))
+	
 	cid = _get_cid(Bvid, cookies)
 	if not cid:
 		return "", ""
