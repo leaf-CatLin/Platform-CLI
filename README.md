@@ -34,12 +34,18 @@ pip install -e .
 ## 使用
 
 ```bash
-platform-cli <platform> <Action> [选项] <url>
+platform-cli <platform> [--Action,-a] [--login,-l] [--output,-o] [--proxy] [--url,-u]
 ```
+
+当前支持的 Action（以 bilibili 为例）：
+
+- `GetUserInfo`：查看当前登录用户信息
+- `DownloadUserInfo`：导出登录 cookies（txt / ZIP）
+- `DownloadVideo`：下载视频 DASH m4s 并 ffmpeg 合并为 mp4
 
 代理模式（默认 `auto`）：
 
-- `--proxy auto`（默认）：自动走代理；代理走不通时自动切换代理池中的下一个，全部不可用则改为直连
+- `--proxy auto`（默认）：自动走代理；代理走不通时自动切换代理池中的下一个，全部不可用则报错
 - `--proxy auto_with_proxy`：有可用代理就走代理；没有代理则不走代理
 - `--proxy no_proxy`：不走代理
 
@@ -47,7 +53,7 @@ platform-cli <platform> <Action> [选项] <url>
 
 - 环境变量 `PLATFORM_CLI_PROXIES`，多个代理用空格 / 逗号 / 分号分隔，例如：
   `http://127.0.0.1:7890,http://127.0.0.1:7891`
-- 直接在 `RunTimeConfig.py` 的 `proxy_pool` 列表中追加
+- 直接在 `session.py` 的 `proxy_pool` 列表中追加
 
 每次代理切换（含设置模式、换代理、改直连）都会在日志中打印。
 
