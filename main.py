@@ -219,20 +219,18 @@ def main():
         RunTimeConfig.RunTimeConfig.Download_log
         or RunTimeConfig.RunTimeConfig.Downloag_log_
     ):
-        logPath = pathlib.Path(
-            RunTimeConfig.RunTimeConfig.output
-            if RunTimeConfig.RunTimeConfig.Download_log
-            else args.Download_log
-        )
+        # 日志不能写到 output（视频文件）本身，否则会覆盖产物；
+        # 未显式指定 --Download-log 时，写到 output 同名的 .log 文件
+        if args.Download_log:
+            logPath = pathlib.Path(args.Download_log)
+        else:
+            logPath = pathlib.Path(RunTimeConfig.RunTimeConfig.output).with_suffix(
+                ".log"
+            )
         logPath.parent.mkdir(parents=True, exist_ok=True)
         with open(logPath, "w", encoding=RunTimeConfig.encoding) as f:
             f.writelines("\n".join(_log))
 
 
-def test():
-    """随时被修改的测试函数（手动运行，非 CLI 入口）"""
-    print(bilibili.GetVideo.GetM4sFileUrl("BV1Bu1jzgEaS"))
-
-
 if __name__ == "__main__":
-    test()
+    main()

@@ -1,8 +1,9 @@
-import os
 import pathlib
 import re
 import subprocess
 import sys
+
+import requests
 
 import session as sessionModel
 from RunTimeConfig import log
@@ -48,26 +49,54 @@ def main(Bvid: str, OutputPath, cookies: dict | None = None):
     if not bvid:
         log(f"无法从输入识别 BV 号: {Bvid}", "Error")
         return
-    M4sFileTuple = GetM4sFileUrl(bvid, cookies)
-    TmpFileDir = pathlib.Path(os.path.join(OutputPath, "~.tmp~"))
+    video_urls, audio_urls = GetM4sFileUrlCandidates(bvid, cookies)
+    if not video_urls or not audio_urls:
+        log("未能获取视频/音频 m4s 直链（接口失败或当前网络不可用）", "Error")
+        return
+
+    TmpFileDir = pathlib.Path(OutputPath).parent / "~.tmp~"
     TmpFileDir.parent.mkdir(parents=True, exist_ok=True)
-    n = 0
-    for i in M4sFileTuple:
-        DownloadM4SFile(i, str(TmpFileDir / f"{n}.m4s"), cookies)  # 后续使用线程下载
-        n += 1
-    FileList = []
-    for f in range(n + 1):
-        FileList.append(str(TmpFileDir / f"{f}.m4s"))
+    if TmpFileDir.exists():
+        for stale in TmpFileDir.glob("*.m4s"):
+            stale.unlink()
+    FileList: list[str] = []
+    try:
+        for n, urls in enumerate((video_urls, audio_urls)):
+            out = str(TmpFileDir / f"{n}.m4s")
+            DownloadM4SFile(urls[0], out, cookies, fallback_urls=urls[1:])
+            FileList.append(out)
+    except requests.exceptions.RequestException as exc:
+        log(f"下载 m4s 失败: {exc}", "Error")
+        return
     MergeFile(OutputPath, FileList)
 
 
-def GetM4sFileUrl(Bvid: str, cookies: dict | None = None) -> tuple[str, str]:
-    """
-    获取 BVID 视频的 DASH m4s 直链。
+def _pick_urls(stream: dict) -> list[str]:
+    """从 dash 流对象取全部可用直链：baseUrl 优先，backupUrl 依次备选（去重）。"""
+    if not stream:
+        return []
+    urls: list[str] = []
+    for key in ("baseUrl", "base_url"):
+        if stream.get(key):
+            urls.append(stream[key])
+            break
+    for key in ("backupUrl", "backup_url"):
+        value = stream.get(key)
+        if value:
+            for url in value:
+                if url and url not in urls:
+                    urls.append(url)
+            break
+    return urls
 
-    :param Bvid: 视频 BV 编号，例：BV1Bu1jzgEaS
-    :param cookies: 可选登录 Cookie（dict），用于解锁更高清晰度
-    :return: (视频m4s URL, 音频m4s URL)；失败时对应位置为空字符串
+
+def _get_dash_urls(
+    Bvid: str, cookies: dict | None = None
+) -> tuple[list[str], list[str]]:
+    """
+    请求 view + playurl 接口，返回 DASH 音视频候选直链。
+
+    :return: (视频候选 URL 列表, 音频候选 URL 列表)；失败时对应为空列表
     """
     cookies = cookies or {}
 
@@ -76,18 +105,6 @@ def GetM4sFileUrl(Bvid: str, cookies: dict | None = None) -> tuple[str, str]:
         session.headers["Referer"] = f"https://www.bilibili.com/video/{_Bvid}"
         if not session.headers.get("User-Agent"):
             session.headers["User-Agent"] = sessionModel.headers["User-Agent"]
-
-    def _pick_url(stream: dict) -> str:
-        """从 dash 流对象(baseUrl 优先，失败用 backupUrl 第一个)取可用 URL。"""
-        if not stream:
-            return ""
-        for key in ("baseUrl", "base_url"):
-            if stream.get(key):
-                return stream[key]
-        backup = stream.get("backupUrl") or stream.get("backup_url") or []
-        if backup:
-            return backup[0]
-        return ""
 
     def _get_cid(_Bvid: str, _cookies: dict | None = None) -> str:
         """从 /x/web-interface/view 获取 BVID 的首个分P cid。"""
@@ -109,7 +126,7 @@ def GetM4sFileUrl(Bvid: str, cookies: dict | None = None) -> tuple[str, str]:
 
     cid = _get_cid(Bvid, cookies)
     if not cid:
-        return "", ""
+        return [], []
 
     params = {
         "bvid": Bvid,
@@ -125,25 +142,70 @@ def GetM4sFileUrl(Bvid: str, cookies: dict | None = None) -> tuple[str, str]:
     )
     data = resp.json()
     if data.get("code") != 0:
-        return "", ""
+        return [], []
 
     dash = data.get("data", {}).get("dash", {})
-    video_url = _pick_url(dash.get("video")[0]) if dash.get("video") else ""
-    audio_url = _pick_url(dash.get("audio")[0]) if dash.get("audio") else ""
-    return video_url, audio_url
+    video_urls = _pick_urls(dash["video"][0]) if dash.get("video") else []
+    audio_urls = _pick_urls(dash["audio"][0]) if dash.get("audio") else []
+    return video_urls, audio_urls
 
 
-def DownloadM4SFile(url: str, OutputPath: str, cookies: dict | None = None):
+def GetM4sFileUrl(Bvid: str, cookies: dict | None = None) -> tuple[str, str]:
+    """
+    获取 BVID 视频的 DASH m4s 直链（主地址）。
+
+    :param Bvid: 视频 BV 编号，例：BV1Bu1jzgEaS
+    :param cookies: 可选登录 Cookie（dict），用于解锁更高清晰度
+    :return: (视频m4s URL, 音频m4s URL)；失败时对应位置为空字符串
+    """
+    video_urls, audio_urls = _get_dash_urls(Bvid, cookies)
+    return (video_urls[0] if video_urls else ""), (audio_urls[0] if audio_urls else "")
+
+
+def GetM4sFileUrlCandidates(
+    Bvid: str, cookies: dict | None = None
+) -> tuple[list[str], list[str]]:
+    """
+    获取 DASH m4s 候选直链（主地址 + backupUrl 备选），供下载失败时回退。
+
+    :return: (视频候选 URL 列表, 音频候选 URL 列表)；失败时对应为空列表
+    """
+    return _get_dash_urls(Bvid, cookies)
+
+
+def DownloadM4SFile(
+    url: str,
+    OutputPath: str,
+    cookies: dict | None = None,
+    fallback_urls: list[str] | None = None,
+):
+    """
+    下载单个 m4s 文件。
+
+    :param url: 主下载地址
+    :param OutputPath: 输出文件路径
+    :param cookies: 可选 Cookie
+    :param fallback_urls: 主地址失败（连接超时/HTTP 错误等）时依次尝试的备用地址
+    """
     cookies = cookies or {}
     session.headers["Referer"] = "https://www.bilibili.com"
     output_dir = pathlib.Path(OutputPath)
     output_dir.parent.mkdir(parents=True, exist_ok=True)
 
-    resp = session.get(url, stream=True, cookies=cookies)
-    resp.raise_for_status()
-
-    with open(OutputPath, "wb") as f:
-        f.writelines(resp.iter_content(chunk_size=8192))
+    last_error: Exception | None = None
+    for candidate in [url, *(fallback_urls or [])]:
+        try:
+            resp = session.get(candidate, stream=True, cookies=cookies)
+            resp.raise_for_status()
+            with open(OutputPath, "wb") as f:
+                f.writelines(resp.iter_content(chunk_size=8192))
+            return
+        except (requests.exceptions.RequestException, OSError) as exc:
+            last_error = exc
+            host = candidate.split("/")[2] if "//" in candidate else candidate
+            log(f"下载失败（{host}），尝试备用地址: {exc}", "warning")
+    if last_error is not None:
+        raise last_error
 
 
 def MergeFile(output, filelist):
