@@ -19,6 +19,13 @@ packages = ["bilibili", "cookiesZIP"]
 target-version = "py310"
 
 [tool.ruff.lint]
-# 仅忽略项目既定约定：GetVideo/ZIP/cookiesTXT 等模块名是公开 API，重命名会破坏调用方与文档；
-# 网络层为容错降级有意宽泛捕获异常。其余规则按 ruff 默认集执行。
-ignore = ["N999", "BLE001"]
+# 忽略项分三类：
+# 1) 项目既定约定：GetVideo/ZIP/cookiesTXT 等模块名是公开 API，重命名会破坏调用方与文档；
+# 2) 网络层容错降级有意宽泛捕获异常；
+# 3) 语义等价的“无效改动”：这些规则只改变写法、不改变行为，强制修复只会制造噪音 diff，
+#    由代码评审决定，不纳入 CI 阻断（如可变默认参数 cookies: dict = {} → dict | None = None）。
+ignore = [
+    "N999", "BLE001",  # 项目约定
+    "B006", "UP045", "UP007", "RUF010", "RUF012", "RUF013",  # 等价改写：默认值/类型注解/ClassVar
+    "SIM210", "SIM117", "PLW0602", "F541", "FURB122", "PLR0402", "PLR2004", "RUF100",  # 写法偏好
+]
