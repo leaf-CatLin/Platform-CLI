@@ -398,3 +398,65 @@ def test_merge_merge_command_error_returns(tmp_path, monkeypatch, capsys):
     gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"])
     assert len(calls) == 1
     assert "执行命令" in capsys.readouterr().out
+
+
+# ---------- _url_to_bvid（url/BV 自动识别） ----------
+
+
+def test_url_to_bvid_direct_bv():
+    """输入已是 BV 号时原样返回。"""
+    assert gv._url_to_bvid("BV1Bu1jzgEaS") == "BV1Bu1jzgEaS"
+
+
+def test_url_to_bvid_from_full_url():
+    """从完整视频链接（含分P等参数）中提取 BV 号。"""
+    assert (
+        gv._url_to_bvid("https://www.bilibili.com/video/BV1Bu1jzgEaS/?p=2")
+        == "BV1Bu1jzgEaS"
+    )
+
+
+def test_url_to_bvid_short_link(monkeypatch):
+    """b23.tv 短链：跟随重定向后从最终 URL 提取 BV 号。"""
+
+    class FakeResp:
+        url = "https://www.bilibili.com/video/BV1Bu1jzgEaS/?share_source=copy"
+
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeResp()
+
+    monkeypatch.setattr(gv.session, "get", fake_get)
+    assert gv._url_to_bvid("https://b23.tv/abc123") == "BV1Bu1jzgEaS"
+    assert calls[0][0] == "https://b23.tv/abc123"
+    assert calls[0][1].get("allow_redirects") is True
+
+
+def test_url_to_bvid_short_link_error(monkeypatch):
+    """短链请求失败时降级为空字符串。"""
+
+    def fake_get(url, **kwargs):
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(gv.session, "get", fake_get)
+    assert gv._url_to_bvid("https://b23.tv/abc123") == ""
+
+
+def test_url_to_bvid_invalid_and_non_str():
+    """无法识别的输入返回空字符串。"""
+    assert gv._url_to_bvid("https://www.bilibili.com/") == ""
+    assert gv._url_to_bvid("not a bvid") == ""
+    assert gv._url_to_bvid(None) == ""  # type: ignore[arg-type]
+    assert gv._url_to_bvid(123) == ""  # type: ignore[arg-type]
+
+
+def test_main_rejects_unrecognized_input(tmp_path, monkeypatch):
+    """main 无法识别输入时不请求接口、直接返回。"""
+    called = []
+    monkeypatch.setattr(
+        gv, "GetM4sFileUrl", lambda *a, **k: called.append(a) or ("", "")
+    )
+    gv.main("https://www.bilibili.com/", str(tmp_path / "out.mp4"))
+    assert called == []

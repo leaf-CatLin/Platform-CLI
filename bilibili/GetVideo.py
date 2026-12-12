@@ -9,17 +9,46 @@ from RunTimeConfig import log
 
 session = sessionModel.session
 
+_BV_PATTERN = re.compile(r"BV[0-9A-Za-z]{10}")
+
+
+def _url_to_bvid(inoto: str) -> str:
+    """
+    url/Bvid 自动识别并转 Bvid。
+
+    支持三类输入：
+    - BV 号本身（如 ``BV1Bu1jzgEaS``）→ 原样返回；
+    - 视频链接（如 ``https://www.bilibili.com/video/BV1Bu1jzgEaS/?p=1``）→
+      从链接中提取 BV 号；
+    - b23.tv 短链 → 请求跟随重定向后，从最终地址中提取 BV 号。
+
+    :param inoto: BV 号或视频链接
+    :return: BV 号；无法识别时返回空字符串
+    """
+    if not isinstance(inoto, str):
+        return ""
+    text = inoto.strip()
+    match = _BV_PATTERN.search(text)
+    if match:
+        return match.group(0)
+    if "b23.tv" in text:
+        try:
+            response = session.get(text, allow_redirects=True, timeout=10)
+            match = _BV_PATTERN.search(getattr(response, "url", "") or "")
+            if match:
+                return match.group(0)
+        except Exception as exc:
+            log(f"b23.tv 短链解析失败: {exc}", "Error")
+    return ""
+
 
 def main(Bvid: str, OutputPath, cookies: dict | None = None):
     cookies = cookies or {}
-
-    def __url_to_bvid(inoto) -> str:
-        """
-        url/Bvid自动识别并转Bvid
-        """
-        return inoto
-
-    M4sFileTuple = GetM4sFileUrl(__url_to_bvid(Bvid), cookies)
+    bvid = _url_to_bvid(Bvid)
+    if not bvid:
+        log(f"无法从输入识别 BV 号: {Bvid}", "Error")
+        return
+    M4sFileTuple = GetM4sFileUrl(bvid, cookies)
     TmpFileDir = pathlib.Path(os.path.join(OutputPath, "~.tmp~"))
     TmpFileDir.parent.mkdir(parents=True, exist_ok=True)
     n = 0
