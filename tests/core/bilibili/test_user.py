@@ -8,8 +8,8 @@
 
 import pytest
 
-from bilibili import login, user
-from bilibili.user import UserInfo, _dig, get_user_info
+from platform_cli.core.bilibili import login, user
+from platform_cli.core.bilibili.user import UserInfo, _dig, get_user_info
 
 # 符合 xlsx 字段表的完整 nav 样例
 NAV_OK = {

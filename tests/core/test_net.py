@@ -8,7 +8,7 @@ switch_proxy 轮换、非法模式抛 ValueError、auto 模式下请求失败自
 import pytest
 import requests
 
-from session import ProxyMode, Session
+from platform_cli.core.net import ProxyMode, Session
 
 
 @pytest.fixture

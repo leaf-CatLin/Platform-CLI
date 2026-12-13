@@ -6,6 +6,8 @@
 - [我能做什么](#我能做什么)
 - [报告问题](#报告问题)
 - [开发环境](#开发环境)
+- [目录结构](#目录结构)
+- [依赖方向规则](#依赖方向规则)
 - [分支与提交规范](#分支与提交规范)
 - [代码风格](#代码风格)
 - [测试](#测试)
@@ -59,6 +61,56 @@ pip install -e .
 pip install ruff pytest
 ```
 
+## 目录结构
+
+项目采用「内核 + 壳」分层，业务逻辑与终端交互分离：
+
+```text
+platform_cli/                内核（不依赖终端交互设施）
+├── __init__.py              高层门面：login_auto / get_user_info / download_video 等
+├── events.py                事件模型：ProgressEvent / LogEntry / DownloadResult 与回调协议
+├── errors.py                异常层级：CoreError 及其子类
+├── logs.py                  日志缓冲区与输出
+├── core/
+│   ├── net.py               带代理池管理的 requests 会话
+│   ├── bilibili/
+│   │   ├── login.py         登录：自动识别 cookies.txt / json / zip / har
+│   │   ├── user.py          用户信息：nav 接口结构化整理
+│   │   └── video.py         视频：DASH m4s 取流、下载、ffmpeg 合并
+│   └── cookies/
+│       ├── txt.py           cookies 文本（Mozilla/Netscape）导出
+│       └── zip.py           cookies 自定义（可选加密）ZIP 导出
+└── cli/                     壳（终端交互层）
+    ├── main.py              参数解析、帮助输出、动作分发
+    ├── actions.py           平台动作注册表与各动作的终端实现
+    ├── output.py            stdout / stderr 输出
+    └── progress.py          终端进度条渲染
+
+main.py                      仓库根入口（控制台脚本 platform-cli 指向它）
+session.py                   兼容 shim → platform_cli.core.net
+RunTimeConfig.py             兼容 shim → platform_cli.logs
+bilibili/                    兼容 shim → platform_cli.core.bilibili
+cookiesZIP/                  兼容 shim → platform_cli.core.cookies
+
+tests/                       测试
+├── core/                    内核测试（按内核模块路径组织）
+├── cli/                     壳侧测试（参数解析、进度渲染）
+└── cookiesZIP/              旧导出接口测试
+```
+
+## 依赖方向规则
+
+分层只允许**单向依赖**，这是保持内核可被多种壳复用的前提：
+
+1. **壳可以依赖内核，内核不得依赖壳。** `platform_cli/core/` 及 `platform_cli/` 下的内核模块不得 `import platform_cli.cli`。
+2. **内核不得依赖终端交互设施。** 内核里不出现 `argparse`、`input()`、`sys.argv`、`print()` 呈现逻辑。需要把状态告知外部时，用 `platform_cli.events` 的回调：进度走 `ProgressCallback`，日志走 `platform_cli.logs.log()`（壳通过 `set_log_sink()` 接管呈现），不要自己另造输出通道。
+3. **内核不得依赖全局可变配置。** 路径、cookies、密码等全部由调用方显式传参，不要新增对 `RunTimeConfig` 的引用。
+4. **失败用异常表达，不要静默 `return`。** 内核对外 API 抛 `platform_cli.errors` 中的结构化异常，由壳决定提示文案与退出码。需要保留旧「记录日志并返回」行为的兼容函数，请显式命名区分（如 `MergeFile` 与 `merge_file`）。
+5. **兼容 shim 只转发不实现。** `session.py`、`RunTimeConfig.py`、`bilibili/`、`cookiesZIP/` 中的模块只做转发与旧接口保留，新逻辑一律写进内核。
+6. **平台差异逻辑收敛在对应平台模块内**，不要散落在命令入口或壳里。
+
+新增或修改内核 API 时，同步检查 [`docs/architecture.md`](./docs/architecture.md) 与 [`docs/bilibili.md`](./docs/bilibili.md) 是否需要更新。
+
 ## 分支与提交规范
 
 - `main` 为受保护分支，禁止直接推送，所有改动通过 Pull Request 合入。
@@ -90,14 +142,14 @@ ruff format .
 - **维护者配置**：建议在仓库 Settings → Secrets 中配置 `ROBOT_PAT`（机器人账户的 PAT，`contents: write`）。未配置时补丁由 `GITHUB_TOKEN` 推送，GitHub 会把后续 PR workflow 标记为 `action_required` 需人工批准。
 - `pyproject.toml` 的 `[tool.ruff.lint] ignore` 中已忽略语义等价的改写类规则（如可变默认参数、类型注解现代化），这类写法不影响 CI，交由评审决定。
 - 命名使用小写加下划线；模块内部函数以下划线开头表示私有（公开 API 的既有模块名除外）。
-- 公开的函数、类与方法需要写文档字符串，说明参数与返回值。
-- 平台差异逻辑请收敛在对应平台的适配模块内，不要散落在命令入口中。
+- 公开的函数、类与方法需要写文档字符串，说明参数、返回值与抛出的异常。
 
 ## 测试
 
-- 测试使用 `pytest`，放在 `tests/<平台>/` 目录下，文件名形如 `<模块>.py`。
+- 测试使用 `pytest`，内核测试放在 `tests/core/<模块路径>/` 下，旧入口与兼容层测试保留在 `tests/<旧包名>/` 下。
 - 修复 Bug 时请附带一个能在修复前失败的用例。
 - 依赖网络的用例请标记为 `@pytest.mark.integration`，保证默认测试可以离线运行。
+- 涉及内核对外行为（进度事件顺序、回调异常隔离、结构化异常）的改动请补充对应用例，可参考 `tests/core/bilibili/test_download_progress.py`。
 
 ```bash
 pytest -q
@@ -109,7 +161,8 @@ pytest -q
 2. 按 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md) 填写变更说明、关联 Issue 与验证方式。
 3. 保持 PR 聚焦：一个 PR 解决一个问题；体量过大请拆分。
 4. 若改动涉及命令行参数、配置文件格式或平台支持列表，请同步更新 `README.md` 与 `docs/`。
-5. 至少一名维护者评审通过后由维护者合并，合并方式为 Squash merge。
+5. 若改动涉及内核 API、依赖方向或新增壳，请同步更新 [`docs/architecture.md`](./docs/architecture.md)。
+6. 至少一名维护者评审通过后由维护者合并，合并方式为 Squash merge。
 
 评审意见请在原分支继续提交，不要关闭后重开 PR。
 
