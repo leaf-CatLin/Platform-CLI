@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import inspect
 import pathlib
+import sys
 
 import RunTimeConfig
 from platform_cli.cli.actions import (
@@ -242,8 +243,15 @@ def main(argv: list[str] | None = None, use=None) -> int:
     if use is None:
         use = bilibili_use
 
+    resolved = sys.argv[1:] if argv is None else list(argv)
+    if not resolved:
+        # 不带任何参数时进入交互式壳；带参数时行为与以前完全一致
+        from platform_cli.repl.entry import main as repl_main
+
+        return repl_main([])
+
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(resolved)
     ctx = apply_args(args)
 
     # 统一接入网络核心：设置代理模式，内核共享会话会跟随该模式
