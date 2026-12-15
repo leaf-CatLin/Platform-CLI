@@ -33,29 +33,36 @@ pip install -e .
 
 ## 架构分层
 
-项目采用「内核 + 壳」两层结构：业务逻辑集中在内核，终端交互集中在壳，二者单向依赖。
+项目采用「内核 + 壳」结构：业务逻辑集中在内核，终端交互集中在壳，依赖方向严格单向。
 
 | 层 | 位置 | 职责 |
 | --- | --- | --- |
 | 内核 | `platform_cli/` | 平台接口、下载、cookies 导出、事件与异常模型。不依赖 `argparse`、`input`、`sys.argv` 等终端设施 |
-| 壳 | `platform_cli/cli/` | 命令行参数解析、帮助输出、进度呈现、日志落盘。只负责把参数交给内核、把结果呈现给终端 |
-| 兼容层 | `session.py`、`RunTimeConfig.py`、`bilibili/`、`cookiesZIP/` | 转发到内核的 shim，旧导入路径继续可用 |
+| 命令行壳 | `platform_cli/cli/` | 命令行参数解析、帮助输出、动作分发、进度呈现、日志落盘。非交互，一次性执行后退出 |
+| 交互式壳 | `platform_cli/repl/` | 读-求值循环，目录式导航 + 动作直呼 + 按参数规格追问 |
+
+两个壳彼此平级、互不依赖，都只向下依赖内核；它们共用同一份动作注册表 `ACTIONS` 与声明式参数规格 `ACTION_PARAMS`，
+**不存在兼容层，也不保留双命名的旧接口**。
 
 内核入口分两级：`platform_cli`（高层门面，一个动作一个函数）与 `platform_cli.core`（细粒度模块，需要更精确控制时使用）。
-分层细节、依赖规则与扩展新壳的步骤见 [`docs/architecture.md`](./docs/architecture.md)。
+分层细节、依赖规则、参数规格与扩展新壳的步骤见 [`docs/architecture.md`](./docs/architecture.md)。
 
 ## 使用
 
 ### 命令行调用
 
+安装后由控制台脚本 `platform-cli` 启动（等价于 `python -m platform_cli`）：
+
 ```bash
-platform-cli <platform> [--Action,-a] [--login,-l] [--output,-o] [--proxy] [--url,-u]
+platform-cli <platform> [--Action,-a] [--login,-l] [--output,-o] \
+              [--format,-f {txt,zip}] [--zip-password,-p] \
+              [--Download-log] [--proxy] [--url,-u] [--no-progress]
 ```
 
 当前支持的 Action（以 bilibili 为例）：
 
-- `GetUserInfo`：查看当前登录用户信息
-- `DownloadUserInfo`：导出登录 cookies（txt / ZIP）
+- `GetUserInfo`：查看当前登录用户信息（可选 `-o` 导出 JSON）
+- `DownloadUserInfo`：导出登录 cookies，`--format txt`（默认）或 `--format zip` 配合 `--zip-password`
 - `DownloadVideo`：下载视频 DASH m4s 并 ffmpeg 合并为 mp4
 
 代理模式（默认 `auto`）：
@@ -68,9 +75,28 @@ platform-cli <platform> [--Action,-a] [--login,-l] [--output,-o] [--proxy] [--ur
 
 - 环境变量 `PLATFORM_CLI_PROXIES`，多个代理用空格 / 逗号 / 分号分隔，例如：
   `http://127.0.0.1:7890,http://127.0.0.1:7891`
-- 在内核 `platform_cli/core/net.py` 的 `proxy_pool` 列表中追加（旧 `session.py` 的 `proxy_pool` 指向同一个列表）
+- 在内核 `platform_cli/core/net.py` 的 `proxy_pool` 列表中追加
 
 每次代理切换（含设置模式、换代理、改直连）都会在日志中打印。
+
+日志落盘：`--Download-log <路径>` 显式指定；未指定但 `-o/--output` 非空时，日志统一写到
+`log/<产物名>.log`（如 `-o out/video.mp4` → `log/video.log`，不会覆盖产物本身，也不会在产物目录散落 `.log`）。
+
+退出码（便于脚本判断失败原因）：`0` 成功、`1` 执行失败、`2` 参数用法错误、`3` 缺少依赖（如 ffmpeg）、`4` 未登录/鉴权失败。
+
+```bash
+# 查看用户信息并把结果 JSON 写到文件
+platform-cli bilibili -a GetUserInfo -l cookies.txt -o user_info.json
+
+# 导出 cookies.txt
+platform-cli bilibili -a DownloadUserInfo -l cookies.txt -o out/cookies.txt
+
+# 导出加密 ZIP
+platform-cli bilibili -a DownloadUserInfo -l cookies.txt -o out/cookies.zip -f zip -p 你的密码
+
+# 下载视频并合并为 mp4
+platform-cli bilibili -a DownloadVideo -u BV1Bu1jzgEaS -o out/video.mp4
+```
 
 更完整的参数说明与示例见 [`docs/bilibili.md`](./docs/bilibili.md)。
 
@@ -81,10 +107,14 @@ platform-cli <platform> [--Action,-a] [--login,-l] [--output,-o] [--proxy] [--ur
 ```bash
 platform-cli
 # 或
+python -m platform_cli
+# 或
 python -m platform_cli.repl
 ```
 
-交互模式与命令行**功能等价**：它复用同一份动作注册表，缺少的参数会逐项询问，适合边看提示边操作。
+交互模式与命令行**功能等价**：它复用同一份动作注册表与参数规格，缺少的参数会按 `ACTION_PARAMS` 追问，
+适合边看提示边操作。追问只发生在必要的时候 —— 必填项一定问，带条件的可选项（如只在导出 ZIP 时才问密码）
+按条件问，其余不打扰；登录身份由 `login` 命令统一管理，不会每个动作重复问。密码输入不回显。
 
 ```text
 \>>> ls
@@ -130,7 +160,7 @@ from platform_cli.events import ProgressEvent
 
 platform_cli.set_proxy_mode("no_proxy")
 
-cookies = platform_cli.login_auto("cookies.txt")
+cookies = platform_cli.login("cookies.txt")
 info = platform_cli.get_user_info(cookies)
 if info:
     print(info.uname, info.mid)
@@ -151,10 +181,13 @@ print(result.output_path, result.bytes_written)
 的 `download_video` 完全等价，任选其一；需要只调用其中某一步（如单独取流、单独合并）时用后者：
 
 ```python
-from platform_cli.core.bilibili.video import resolve_bvid, GetM4sFileUrlCandidates
+from platform_cli.core.bilibili.video import (
+    get_m4s_file_url_candidates,
+    resolve_bvid,
+)
 
 bvid = resolve_bvid("BV1Bu1jzgEaS")
-video_urls, audio_urls = GetM4sFileUrlCandidates(bvid)
+video_urls, audio_urls = get_m4s_file_url_candidates(bvid)
 ```
 
 内核还提供 `platform_cli.events`（进度 / 日志 / 结果模型）与 `platform_cli.errors`（结构化异常层级），

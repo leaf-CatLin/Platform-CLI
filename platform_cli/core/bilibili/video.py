@@ -1,3 +1,11 @@
+"""bilibili 视频内核：解析 BV 号、取 DASH 直链、下载 m4s 并合并为 mp4。
+
+对外入口是 :func:`download_video`（带进度回调、抛结构化异常）。更细粒度的
+:func:`get_m4s_file_url_candidates` / :func:`download_m4s_file` /
+:func:`merge_file` 供需要自定义流程的调用方组合使用。本模块不做任何交互，
+也不读全局配置。
+"""
+
 import pathlib
 import re
 import shutil
@@ -53,34 +61,6 @@ def _url_to_bvid(inoto: str) -> str:
         except Exception as exc:
             log(f"b23.tv 短链解析失败: {exc}", "Error")
     return ""
-
-
-def main(Bvid: str, OutputPath, cookies: dict | None = None):
-    cookies = cookies or {}
-    bvid = _url_to_bvid(Bvid)
-    if not bvid:
-        log(f"无法从输入识别 BV 号: {Bvid}", "Error")
-        return
-    video_urls, audio_urls = GetM4sFileUrlCandidates(bvid, cookies)
-    if not video_urls or not audio_urls:
-        log("未能获取视频/音频 m4s 直链（接口失败或当前网络不可用）", "Error")
-        return
-
-    TmpFileDir = pathlib.Path(OutputPath).parent / "~.tmp~"
-    TmpFileDir.parent.mkdir(parents=True, exist_ok=True)
-    if TmpFileDir.exists():
-        for stale in TmpFileDir.glob("*.m4s"):
-            stale.unlink()
-    FileList: list[str] = []
-    try:
-        for n, urls in enumerate((video_urls, audio_urls)):
-            out = str(TmpFileDir / f"{n}.m4s")
-            DownloadM4SFile(urls[0], out, cookies, fallback_urls=urls[1:])
-            FileList.append(out)
-    except requests.exceptions.RequestException as exc:
-        log(f"下载 m4s 失败: {exc}", "Error")
-        return
-    MergeFile(OutputPath, FileList)
 
 
 def _pick_urls(stream: dict) -> list[str]:
@@ -162,50 +142,51 @@ def _get_dash_urls(
     return video_urls, audio_urls
 
 
-def GetM4sFileUrl(Bvid: str, cookies: dict | None = None) -> tuple[str, str]:
+def get_m4s_file_url(bvid: str, cookies: dict | None = None) -> tuple[str, str]:
     """
     获取 BVID 视频的 DASH m4s 直链（主地址）。
 
-    :param Bvid: 视频 BV 编号，例：BV1Bu1jzgEaS
+    :param bvid: 视频 BV 编号，例：BV1Bu1jzgEaS
     :param cookies: 可选登录 Cookie（dict），用于解锁更高清晰度
     :return: (视频m4s URL, 音频m4s URL)；失败时对应位置为空字符串
     """
-    video_urls, audio_urls = _get_dash_urls(Bvid, cookies)
+    video_urls, audio_urls = _get_dash_urls(bvid, cookies)
     return (video_urls[0] if video_urls else ""), (audio_urls[0] if audio_urls else "")
 
 
-def GetM4sFileUrlCandidates(
-    Bvid: str, cookies: dict | None = None
+def get_m4s_file_url_candidates(
+    bvid: str, cookies: dict | None = None
 ) -> tuple[list[str], list[str]]:
     """
     获取 DASH m4s 候选直链（主地址 + backupUrl 备选），供下载失败时回退。
 
     :return: (视频候选 URL 列表, 音频候选 URL 列表)；失败时对应为空列表
     """
-    return _get_dash_urls(Bvid, cookies)
+    return _get_dash_urls(bvid, cookies)
 
 
-def DownloadM4SFile(
+def download_m4s_file(
     url: str,
-    OutputPath: str,
+    output_path: str,
     cookies: dict | None = None,
     fallback_urls: list[str] | None = None,
     on_progress: ProgressCallback | None = None,
     stream: str = "",
-):
+) -> int:
     """
     下载单个 m4s 文件。
 
     :param url: 主下载地址
-    :param OutputPath: 输出文件路径
+    :param output_path: 输出文件路径
     :param cookies: 可选 Cookie
     :param fallback_urls: 主地址失败（连接超时/HTTP 错误等）时依次尝试的备用地址
     :param on_progress: 可选进度回调，按 chunk 上报 downloading 事件
     :param stream: 流标识（video/audio），随进度事件透出
+    :return: 写入的字节数
     """
     cookies = cookies or {}
     session.headers["Referer"] = "https://www.bilibili.com"
-    output_dir = pathlib.Path(OutputPath)
+    output_dir = pathlib.Path(output_path)
     output_dir.parent.mkdir(parents=True, exist_ok=True)
 
     last_error: Exception | None = None
@@ -221,7 +202,7 @@ def DownloadM4SFile(
                     "downloading", stream=stream, current=0, total=total
                 ),
             )
-            with open(OutputPath, "wb") as f:
+            with open(output_path, "wb") as f:
                 for chunk in resp.iter_content(chunk_size=CHUNK_SIZE):
                     if not chunk:
                         continue
@@ -243,6 +224,7 @@ def DownloadM4SFile(
             log(f"下载失败（{host}），尝试备用地址: {exc}", "warning")
     if last_error is not None:
         raise last_error
+    return 0
 
 
 def _content_length(resp) -> int | None:
@@ -307,29 +289,6 @@ def find_ffmpeg(extra_dirs: list[str] | None = None) -> str | None:
     return "ffmpeg" if version is not None else None
 
 
-def MergeFile(
-    output,
-    filelist,
-    ffmpeg: str | None = None,
-    extra_dirs: list[str] | None = None,
-):
-    """
-    用 ffmpeg 把音视频分片合并为输出文件。
-
-    失败时记录日志并返回（保持既有 CLI 行为）；需要结构化异常请用
-    :func:`merge_file`。
-
-    :param output: 输出文件路径
-    :param filelist: 输入分片路径列表
-    :param ffmpeg: 显式指定 ffmpeg 命令；默认自动探测
-    :param extra_dirs: 额外搜索目录（如壳所在目录自带的 ffmpeg）
-    """
-    try:
-        merge_file(output, filelist, ffmpeg=ffmpeg, extra_dirs=extra_dirs)
-    except MergeError as exc:
-        log(str(exc), "Error")
-
-
 def merge_file(
     output,
     filelist,
@@ -387,12 +346,12 @@ def download_m4s(
     stream: str = "",
 ) -> DownloadResult:
     """
-    :func:`DownloadM4SFile` 的结构化封装（返回 :class:`DownloadResult`）。
+    :func:`download_m4s_file` 的结构化封装（返回 :class:`DownloadResult`）。
 
     :raises DownloadError: 所有候选地址均失败
     """
     try:
-        written = DownloadM4SFile(
+        written = download_m4s_file(
             url,
             path,
             cookies,
@@ -425,8 +384,9 @@ def download_video(
     """
     下载 bilibili 视频（DASH m4s 音视频分离）并合并为 mp4。
 
-    与 :func:`main` 的区别：本函数**抛出结构化异常**并返回
-    :class:`DownloadResult`，且支持进度回调，供 GUI / HTTP 等非 CLI 调用方使用。
+    这是内核唯一的视频下载入口：**抛出结构化异常**并返回
+    :class:`DownloadResult`，且支持进度回调，供 CLI / REPL / GUI / HTTP 等
+    各类壳与调用方使用。
 
     :param source: BV 号 / 视频链接 / b23.tv 短链
     :param output: 合并后的输出文件路径
@@ -450,7 +410,7 @@ def download_video(
         ProgressEvent.make("resolving", message=f"已识别 BV 号: {bvid}"),
     )
 
-    video_urls, audio_urls = GetM4sFileUrlCandidates(bvid, cookies)
+    video_urls, audio_urls = get_m4s_file_url_candidates(bvid, cookies)
     if not video_urls or not audio_urls:
         raise DownloadError(
             "未能获取视频/音频 m4s 直链（接口失败或当前网络不可用）",
@@ -469,7 +429,7 @@ def download_video(
     for name, urls in (("video", video_urls), ("audio", audio_urls)):
         out = str(tmp_dir / f"{len(streams)}.m4s")
         try:
-            written = DownloadM4SFile(
+            written = download_m4s_file(
                 urls[0],
                 out,
                 cookies,

@@ -236,7 +236,7 @@ def test_action_gets_session_progress_flag(monkeypatch, fake_actions):
 def test_login_command_stores_cookies(monkeypatch, capsys):
     sess = session.ReplSession()
     monkeypatch.setattr(
-        "platform_cli.core.bilibili.login.Auto", lambda src, pwd=None: {"a": "1"}
+        "platform_cli.core.bilibili.login.auto", lambda src, pwd=None: {"a": "1"}
     )
     assert sess.execute(["login", "cookies.txt"]) == EXIT_OK
     assert sess.cookies == {"a": "1"}
@@ -247,7 +247,7 @@ def test_login_prompts_when_no_arg(monkeypatch):
     sess = session.ReplSession()
     monkeypatch.setattr("builtins.input", FakeInput(["cookies.txt"]))
     monkeypatch.setattr(
-        "platform_cli.core.bilibili.login.Auto", lambda src, pwd=None: {"a": "1"}
+        "platform_cli.core.bilibili.login.auto", lambda src, pwd=None: {"a": "1"}
     )
     assert sess.execute(["login"]) == EXIT_OK
     assert sess.cookies == {"a": "1"}
@@ -258,7 +258,7 @@ def test_login_zip_prompts_password(monkeypatch):
     sess = session.ReplSession()
     monkeypatch.setattr("builtins.input", FakeInput(["secret"]))
     monkeypatch.setattr(
-        "platform_cli.core.bilibili.login.Auto",
+        "platform_cli.core.bilibili.login.auto",
         lambda src, pwd=None: captured.update(password=pwd) or {"a": "1"},
     )
     assert sess.execute(["login", "cookies.zip"]) == EXIT_OK
@@ -268,7 +268,7 @@ def test_login_zip_prompts_password(monkeypatch):
 def test_login_failure_returns_error(monkeypatch, capsys):
     sess = session.ReplSession()
     monkeypatch.setattr(
-        "platform_cli.core.bilibili.login.Auto", lambda src, pwd=None: {}
+        "platform_cli.core.bilibili.login.auto", lambda src, pwd=None: {}
     )
     assert sess.execute(["login", "bad.txt"]) == EXIT_ERROR
     assert "登录失败" in capsys.readouterr().err
@@ -281,7 +281,7 @@ def test_login_load_error_does_not_crash(monkeypatch, capsys):
     def boom(src, pwd=None):
         raise http.cookiejar.LoadError("not a netscape cookies file")
 
-    monkeypatch.setattr("platform_cli.core.bilibili.login.Auto", boom)
+    monkeypatch.setattr("platform_cli.core.bilibili.login.auto", boom)
     sess = session.ReplSession()
     assert sess.execute(["login", "bad.txt"]) == EXIT_ERROR
     assert "登录失败" in capsys.readouterr().err
@@ -462,3 +462,122 @@ def test_cli_main_still_parses_with_args(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["platform-cli", "bilibili", "-a", "Bogus"])
     assert cli_main.main(["bilibili", "-a", "Bogus"]) == EXIT_ERROR
     assert "未知操作: Bogus" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- choice / secret
+class FakeGetpass:
+    """按序喂入密码；耗尽后抛 EOFError。"""
+
+    def __init__(self, lines):
+        self._lines = list(lines)
+        self.prompts = []
+
+    def __call__(self, prompt=""):
+        self.prompts.append(prompt)
+        if not self._lines:
+            raise EOFError
+        return self._lines.pop(0)
+
+
+@pytest.fixture
+def secret_answers(monkeypatch):
+    """同时接管 input 与 getpass，返回 (fake_input, fake_getpass)。"""
+
+    def _make(lines, secrets=()):
+        fi = FakeInput(lines)
+        fg = FakeGetpass(secrets)
+        monkeypatch.setattr("builtins.input", fi)
+        monkeypatch.setattr(session.getpass, "getpass", fg)
+        return fi, fg
+
+    return _make
+
+
+def test_download_user_info_asks_format_and_password(
+    monkeypatch, fake_actions, secret_answers
+):
+    """导出 cookies：先问路径，再把 txt/zip 作为选项渲染，选 zip 后追问密码。"""
+    fi, fg = secret_answers(["ck.zip", "2"], ["s3cret"])
+    sess = session.ReplSession(cwd=("BILIBILI",))
+
+    assert sess.execute(["DownloadUserInfo"]) == EXIT_OK
+    assert fi.prompts[0] == "导出路径(cookies.txt/.zip):"
+    _, ctx = fake_actions[-1]
+    assert ctx.format == "zip"
+    assert ctx.password == "s3cret"
+    assert fg.prompts == ["ZIP密码(留空不加密):"]
+
+
+def test_download_user_info_txt_skips_password(
+    monkeypatch, fake_actions, secret_answers
+):
+    """选 txt 时不追问密码（when 条件不成立）。"""
+    _fi, fg = secret_answers(["ck.txt", "1"])
+    sess = session.ReplSession(cwd=("BILIBILI",))
+
+    assert sess.execute(["DownloadUserInfo"]) == EXIT_OK
+    _, ctx = fake_actions[-1]
+    assert ctx.format == "txt"
+    assert ctx.password == ""
+    assert fg.prompts == []
+
+
+def test_download_user_info_choice_retries_on_invalid(
+    monkeypatch, fake_actions, secret_answers
+):
+    """导出方式输入非法时重试，提示带上可选值；序号与取值都接受。"""
+    fi, _ = secret_answers(["ck.txt", "9", "1"])
+    sess = session.ReplSession(cwd=("BILIBILI",))
+
+    assert sess.execute(["DownloadUserInfo"]) == EXIT_OK
+    assert fi.prompts[-1] == "输入非法,请重新输入(txt/zip):"
+    assert fake_actions[-1][1].format == "txt"
+
+
+def test_download_user_info_choice_accepts_name(
+    monkeypatch, fake_actions, secret_answers
+):
+    """直接输入取值（zip）而不是序号也能识别。"""
+    secret_answers(["ck.zip", "zip"], ["pw"])
+    sess = session.ReplSession(cwd=("BILIBILI",))
+
+    assert sess.execute(["DownloadUserInfo"]) == EXIT_OK
+    _, ctx = fake_actions[-1]
+    assert (ctx.format, ctx.password) == ("zip", "pw")
+
+
+def test_download_user_info_empty_choice_takes_default(
+    monkeypatch, fake_actions, secret_answers
+):
+    """导出方式直接回车 -> 取默认 txt。"""
+    secret_answers(["ck.txt", ""])
+    sess = session.ReplSession(cwd=("BILIBILI",))
+
+    assert sess.execute(["DownloadUserInfo"]) == EXIT_OK
+    assert fake_actions[-1][1].format == "txt"
+
+
+def test_download_user_info_inline_format_skips_prompts(
+    monkeypatch, fake_actions, secret_answers
+):
+    """内联 -f zip -p 时不再交互。"""
+    fi, fg = secret_answers([])
+    sess = session.ReplSession(cwd=("BILIBILI",))
+
+    code = sess.execute(["DownloadUserInfo", "-o", "ck.zip", "-f", "zip", "-p", "pw"])
+    assert code == EXIT_OK
+    assert fi.prompts == []
+    assert fg.prompts == []
+    _, ctx = fake_actions[-1]
+    assert (ctx.output, ctx.format, ctx.password) == ("ck.zip", "zip", "pw")
+
+
+def test_get_user_info_prompts_nothing(monkeypatch, fake_actions, secret_answers):
+    """GetUserInfo 参数全可选且无 when，完全不追问。"""
+    fi, fg = secret_answers([])
+    sess = session.ReplSession(cwd=("BILIBILI",))
+
+    assert sess.execute(["GetUserInfo"]) == EXIT_OK
+    assert fi.prompts == []
+    assert fg.prompts == []
+    assert fake_actions[-1][1].output == ""

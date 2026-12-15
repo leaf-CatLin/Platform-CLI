@@ -1,13 +1,12 @@
 """platform_cli.core.bilibili.video 单元测试（全部 mock session / subprocess，不触网）。
 
 验证：
-- GetM4sFileUrl：先调 view 接口拿 cid，再调 playurl（fnval=4048 / fnver=0）拿 dash 音视频 URL
-- DownloadM4SFile：流式下载 m4s 到本地（自动建目录、Referer/ cookies 透传、HTTP 错误处理）
-- MergeFile：ffmpeg 定位（软件目录自带 > 系统 PATH）与合并命令执行、失败兜底
+- get_m4s_file_url：先调 view 接口拿 cid，再调 playurl（fnval=4048 / fnver=0）拿 dash 音视频 URL
+- download_m4s_file：流式下载 m4s 到本地（自动建目录、Referer/ cookies 透传、HTTP 错误处理）
+- merge_file：ffmpeg 定位（软件目录自带 > 系统 PATH）与合并命令执行、失败兜底
 - 设置 Referer 头、透传 cookies、失败安全返回 ("", "")
 """
 
-import pathlib
 import subprocess
 import sys
 
@@ -15,6 +14,7 @@ import pytest
 import requests
 
 import platform_cli.core.bilibili.video as gv
+from platform_cli.errors import MergeError
 
 
 class FakeResponse:
@@ -46,7 +46,7 @@ def test_get_m4s_url_success(monkeypatch):
         )
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    assert gv.GetM4sFileUrl("BV1Bu1jzgEaS") == ("https://v.m4s", "https://a.m4s")
+    assert gv.get_m4s_file_url("BV1Bu1jzgEaS") == ("https://v.m4s", "https://a.m4s")
 
     # view 请求：bvid 参数
     view_kw = recorded["https://api.bilibili.com/x/web-interface/view"]
@@ -87,7 +87,7 @@ def test_get_m4s_url_uses_backup_url(monkeypatch):
         )
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    assert gv.GetM4sFileUrl("BV1") == ("https://v-backup.m4s", "https://a.m4s")
+    assert gv.get_m4s_file_url("BV1") == ("https://v-backup.m4s", "https://a.m4s")
 
 
 def test_get_m4s_url_cookies_passed(monkeypatch):
@@ -104,7 +104,7 @@ def test_get_m4s_url_cookies_passed(monkeypatch):
         )
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    gv.GetM4sFileUrl("BV1", cks)
+    gv.get_m4s_file_url("BV1", cks)
     assert recorded["https://api.bilibili.com/x/web-interface/view"]["cookies"] == cks
     assert recorded["https://api.bilibili.com/x/player/playurl"]["cookies"] == cks
 
@@ -117,7 +117,7 @@ def test_get_m4s_url_view_fails(monkeypatch):
         return FakeResponse(view_payload)
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    assert gv.GetM4sFileUrl("BV1") == ("", "")
+    assert gv.get_m4s_file_url("BV1") == ("", "")
 
 
 def test_get_m4s_url_no_pages(monkeypatch):
@@ -128,7 +128,7 @@ def test_get_m4s_url_no_pages(monkeypatch):
         return FakeResponse(view_payload)
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    assert gv.GetM4sFileUrl("BV1") == ("", "")
+    assert gv.get_m4s_file_url("BV1") == ("", "")
 
 
 def test_get_m4s_url_playurl_fails(monkeypatch):
@@ -142,7 +142,7 @@ def test_get_m4s_url_playurl_fails(monkeypatch):
         )
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    assert gv.GetM4sFileUrl("BV1") == ("", "")
+    assert gv.get_m4s_file_url("BV1") == ("", "")
 
 
 def test_get_m4s_url_no_dash(monkeypatch):
@@ -156,7 +156,7 @@ def test_get_m4s_url_no_dash(monkeypatch):
         )
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    assert gv.GetM4sFileUrl("BV1") == ("", "")
+    assert gv.get_m4s_file_url("BV1") == ("", "")
 
 
 def test_get_m4s_url_stream_no_url(monkeypatch):
@@ -178,10 +178,10 @@ def test_get_m4s_url_stream_no_url(monkeypatch):
         )
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    assert gv.GetM4sFileUrl("BV1") == ("", "")
+    assert gv.get_m4s_file_url("BV1") == ("", "")
 
 
-# ---------- DownloadM4SFile ----------
+# ---------- download_m4s_file ----------
 
 
 class FakeStreamResponse:
@@ -213,7 +213,7 @@ def test_download_m4s_success(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gv.session, "get", fake_get)
     out = tmp_path / "video.m4s"
-    gv.DownloadM4SFile("https://cdn/v.m4s", str(out))
+    gv.download_m4s_file("https://cdn/v.m4s", str(out))
 
     assert out.read_bytes() == b"part1-part2-part3"
     assert recorded["url"] == "https://cdn/v.m4s"
@@ -225,7 +225,7 @@ def test_download_m4s_creates_parent_dir(tmp_path, monkeypatch):
     """OutputPath 的父目录不存在时自动创建。"""
     monkeypatch.setattr(gv.session, "get", lambda *a, **k: FakeStreamResponse([b"x"]))
     out = tmp_path / "nested" / "dir" / "a.m4s"
-    gv.DownloadM4SFile("https://cdn/a.m4s", str(out))
+    gv.download_m4s_file("https://cdn/a.m4s", str(out))
     assert out.exists()
     assert out.read_bytes() == b"x"
 
@@ -240,7 +240,7 @@ def test_download_m4s_cookies_passed(tmp_path, monkeypatch):
         return FakeStreamResponse([b"x"])
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    gv.DownloadM4SFile("https://cdn/v.m4s", str(tmp_path / "v.m4s"), cookies=cks)
+    gv.download_m4s_file("https://cdn/v.m4s", str(tmp_path / "v.m4s"), cookies=cks)
     assert recorded["cookies"] == cks
 
 
@@ -250,14 +250,14 @@ def test_download_m4s_http_error(tmp_path, monkeypatch):
         gv.session, "get", lambda *a, **k: FakeStreamResponse([], status_code=403)
     )
     with pytest.raises(requests.HTTPError):
-        gv.DownloadM4SFile("https://cdn/v.m4s", str(tmp_path / "v.m4s"))
+        gv.download_m4s_file("https://cdn/v.m4s", str(tmp_path / "v.m4s"))
 
 
-# ---------- MergeFile ----------
+# ---------- merge_file ----------
 
 
 def _ffmpeg_name():
-    """按平台取 ffmpeg 可执行文件名（与 GetVideo 内部 __find_ffmpeg_in_dir 一致）。"""
+    """按平台取 ffmpeg 可执行文件名（与 video 内部 _find_ffmpeg_in_dir 一致）。"""
     return "ffmpeg" + (".exe" if sys.platform == "win32" else "")
 
 
@@ -344,7 +344,7 @@ def test_merge_falls_back_to_system_ffmpeg(tmp_path, monkeypatch):
             ],
         ),
     )
-    gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"])
+    gv.merge_file(str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"])
 
     assert len(calls) == 2
     assert calls[0] == ["ffmpeg", "-version"]
@@ -359,8 +359,8 @@ def test_merge_falls_back_to_system_ffmpeg(tmp_path, monkeypatch):
     ]
 
 
-def test_merge_no_ffmpeg_returns(tmp_path, monkeypatch, capsys):
-    """系统也没有 ffmpeg（FileNotFoundError）时返回，不执行合并。"""
+def test_merge_no_ffmpeg_raises(tmp_path, monkeypatch):
+    """系统也没有 ffmpeg（FileNotFoundError）时抛 MergeError，不执行合并。"""
     monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
 
     calls = []
@@ -369,13 +369,13 @@ def test_merge_no_ffmpeg_returns(tmp_path, monkeypatch, capsys):
         "check_output",
         _fake_check_output(calls, [FileNotFoundError("ffmpeg not found")]),
     )
-    gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s"])
+    with pytest.raises(MergeError, match="未找到可用的 ffmpeg"):
+        gv.merge_file(str(tmp_path / "out.mp4"), ["v.m4s"])
     assert len(calls) == 1  # 只尝试探测版本，未执行合并
-    assert "无法正确识别系统ffmpeg版本" in capsys.readouterr().out
 
 
-def test_merge_version_probe_error_returns(tmp_path, monkeypatch, capsys):
-    """ffmpeg -version 抛出非 FileNotFoundError 的异常时返回。"""
+def test_merge_version_probe_error_raises(tmp_path, monkeypatch):
+    """ffmpeg -version 抛出非 FileNotFoundError 的异常时抛 MergeError。"""
     monkeypatch.setattr(sys, "argv", [str(tmp_path / "platform-cli.py")])
 
     calls = []
@@ -384,13 +384,13 @@ def test_merge_version_probe_error_returns(tmp_path, monkeypatch, capsys):
         "check_output",
         _fake_check_output(calls, [PermissionError("access denied")]),
     )
-    gv.MergeFile(str(tmp_path / "out.mp4"), ["v.m4s"])
+    with pytest.raises(MergeError, match="未找到可用的 ffmpeg"):
+        gv.merge_file(str(tmp_path / "out.mp4"), ["v.m4s"])
     assert len(calls) == 1
-    assert "执行ffmpeg -version时出现错误" in capsys.readouterr().out
 
 
-def test_merge_merge_command_error_returns(tmp_path, monkeypatch, capsys):
-    """合并命令执行失败（如 CalledProcessError）时记录错误并返回，不抛出。"""
+def test_merge_merge_command_error_raises(tmp_path, monkeypatch):
+    """合并命令执行失败（如 CalledProcessError）时抛 MergeError。"""
     (tmp_path / _ffmpeg_name()).write_bytes(b"fake")
 
     calls = []
@@ -401,11 +401,11 @@ def test_merge_merge_command_error_returns(tmp_path, monkeypatch, capsys):
             calls, [subprocess.CalledProcessError(1, ["ffmpeg"], output="bad")]
         ),
     )
-    gv.MergeFile(
-        str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"], extra_dirs=[str(tmp_path)]
-    )
+    with pytest.raises(MergeError, match="执行命令"):
+        gv.merge_file(
+            str(tmp_path / "out.mp4"), ["v.m4s", "a.m4s"], extra_dirs=[str(tmp_path)]
+        )
     assert len(calls) == 1
-    assert "执行命令" in capsys.readouterr().out
 
 
 # ---------- _url_to_bvid（url/BV 自动识别） ----------
@@ -460,21 +460,11 @@ def test_url_to_bvid_invalid_and_non_str():
     assert gv._url_to_bvid(123) == ""  # type: ignore[arg-type]
 
 
-def test_main_rejects_unrecognized_input(tmp_path, monkeypatch):
-    """main 无法识别输入时不请求接口、直接返回。"""
-    called = []
-    monkeypatch.setattr(
-        gv, "GetM4sFileUrl", lambda *a, **k: called.append(a) or ("", "")
-    )
-    gv.main("https://www.bilibili.com/", str(tmp_path / "out.mp4"))
-    assert called == []
-
-
 # ---------- m4s 候选直链与下载回退 ----------
 
 
 def test_get_m4s_url_candidates_prefers_base_and_backup(monkeypatch):
-    """GetM4sFileUrl 返回主地址，GetM4sFileUrlCandidates 返回完整候选链。"""
+    """get_m4s_file_url 返回主地址，get_m4s_file_url_candidates 返回完整候选链。"""
     view_payload = {"code": 0, "data": {"pages": [{"cid": 1}]}}
     play_payload = {
         "code": 0,
@@ -499,8 +489,8 @@ def test_get_m4s_url_candidates_prefers_base_and_backup(monkeypatch):
         )
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    assert gv.GetM4sFileUrl("BV1") == ("https://v1.m4s", "https://a1.m4s")
-    assert gv.GetM4sFileUrlCandidates("BV1") == (
+    assert gv.get_m4s_file_url("BV1") == ("https://v1.m4s", "https://a1.m4s")
+    assert gv.get_m4s_file_url_candidates("BV1") == (
         ["https://v1.m4s", "https://v2.m4s", "https://v3.m4s"],
         ["https://a1.m4s", "https://a2.m4s"],
     )
@@ -513,7 +503,7 @@ def test_get_m4s_url_candidates_empty_on_failure(monkeypatch):
         return FakeResponse({"code": -404})
 
     monkeypatch.setattr(gv.session, "get", fake_get)
-    assert gv.GetM4sFileUrlCandidates("BV1") == ([], [])
+    assert gv.get_m4s_file_url_candidates("BV1") == ([], [])
 
 
 def test_download_m4s_falls_back_on_connect_timeout(tmp_path, monkeypatch):
@@ -528,7 +518,7 @@ def test_download_m4s_falls_back_on_connect_timeout(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gv.session, "get", fake_get)
     out = tmp_path / "v.m4s"
-    gv.DownloadM4SFile(
+    gv.download_m4s_file(
         "https://primary/v.m4s", str(out), fallback_urls=["https://backup/v.m4s"]
     )
     assert out.read_bytes() == b"payload"
@@ -543,47 +533,8 @@ def test_download_m4s_all_candidates_fail_raises(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gv.session, "get", fake_get)
     with pytest.raises(requests.exceptions.ConnectTimeout):
-        gv.DownloadM4SFile(
+        gv.download_m4s_file(
             "https://primary/v.m4s",
             str(tmp_path / "v.m4s"),
             fallback_urls=["https://backup/v.m4s"],
         )
-
-
-def test_main_downloads_candidates_and_merges(tmp_path, monkeypatch):
-    """main 使用候选链下载，并按实际文件列表合并（不再多算一个临时文件）。"""
-    monkeypatch.setattr(
-        gv,
-        "GetM4sFileUrlCandidates",
-        lambda *a, **k: (["https://v1", "https://v2"], ["https://a1", "https://a2"]),
-    )
-    downloads = []
-
-    def fake_download(url, out, cookies=None, fallback_urls=None):
-        downloads.append((url, list(fallback_urls or [])))
-        pathlib.Path(out).parent.mkdir(parents=True, exist_ok=True)
-        pathlib.Path(out).write_bytes(b"x")
-
-    monkeypatch.setattr(gv, "DownloadM4SFile", fake_download)
-    merged = []
-    monkeypatch.setattr(
-        gv, "MergeFile", lambda out, files: merged.append((out, list(files)))
-    )
-
-    gv.main("BV1Bu1jzgEaS", str(tmp_path / "out.mp4"))
-
-    assert downloads == [
-        ("https://v1", ["https://v2"]),
-        ("https://a1", ["https://a2"]),
-    ]
-    assert len(merged) == 1
-    assert len(merged[0][1]) == 2  # 只合并实际下载的视频/音频两个文件
-
-
-def test_main_returns_when_no_candidates(tmp_path, monkeypatch):
-    """拿不到候选直链时 main 直接返回，不尝试下载。"""
-    monkeypatch.setattr(gv, "GetM4sFileUrlCandidates", lambda *a, **k: ([], []))
-    called = []
-    monkeypatch.setattr(gv, "DownloadM4SFile", lambda *a, **k: called.append(a))
-    gv.main("BV1Bu1jzgEaS", str(tmp_path / "out.mp4"))
-    assert called == []

@@ -1,18 +1,16 @@
 """CLI 壳：参数解析、帮助输出与动作分发。
 
 本模块只负责「命令行长什么样、怎么把参数交给内核」，不含任何业务逻辑。
-入口在仓库根的 ``main.py``（薄封装，便于 ``platform-cli`` 控制台脚本与
-``python main.py`` 两种方式调用）。
+内核（``platform_cli.core``）不感知本模块；本模块与交互式壳
+（``platform_cli.repl``）是平级的两种前端，共用 :data:`ACTIONS` 注册表。
 """
 
 from __future__ import annotations
 
 import argparse
-import inspect
 import pathlib
 import sys
 
-import RunTimeConfig
 from platform_cli.cli.actions import (
     ACTIONS,
     EXIT_ERROR,
@@ -28,8 +26,11 @@ from platform_cli.logs import _log, encoding, log
 #: 版本号（沿用旧值，避免破坏既有脚本解析）
 __version__ = "0.0.1"
 
-#: 参数解析器的 prog（历史拼写错误，为兼容保留）
+#: 参数解析器的 prog（历史拼写，保持不变以免影响既有脚本与文档）
 PROG = "plarform"
+
+#: 日志统一落盘目录（相对当前工作目录；``--Download-log`` 可覆盖）
+LOG_DIR = pathlib.Path("log")
 
 
 class Help(argparse.Action):
@@ -91,6 +92,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--Action", "-a", type=str, help="操作")
     parser.add_argument("--login", "-l", default="", type=str, help="登录账号")
     parser.add_argument("--output", "-o", default="", type=str, help="输出到的文件")
+    parser.add_argument(
+        "--format",
+        "-f",
+        default="",
+        type=str,
+        choices=["txt", "zip"],
+        help="导出格式(DownloadUserInfo 用: txt/zip，默认 txt)",
+    )
+    parser.add_argument(
+        "--zip-password",
+        "-p",
+        default="",
+        type=str,
+        help="导出 ZIP 的密码(留空则不加密，仅 --format zip 时生效)",
+    )
     parser.add_argument("--Download-log", default="", type=str, help="日志输出路径")
     parser.add_argument(
         "--proxy",
@@ -116,21 +132,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def apply_args(args: argparse.Namespace) -> CliContext:
     """
-    把解析结果落到 :class:`CliContext`，并同步旧 ``RunTimeConfig`` 全局状态。
+    把解析结果落到 :class:`CliContext`。
 
-    同步 ``RunTimeConfig`` 是为了让仍在使用旧全局配置的历史脚本与测试继续工作；
-    新代码请只使用返回的 ``CliContext``。
+    只做字段搬运，不写任何模块级全局状态——一次调用一份上下文，
+    因此多个壳/多次调用可以安全并存。
     """
-    RunTimeConfig.RunTimeConfig.platform = args.platform
-    RunTimeConfig.RunTimeConfig.Action = args.Action
-    RunTimeConfig.RunTimeConfig.output = args.output
-    RunTimeConfig.RunTimeConfig.login = args.login
-    RunTimeConfig.RunTimeConfig.url = args.url
-
-    # 日志不能写到 output（视频文件）本身，否则会覆盖产物
-    RunTimeConfig.RunTimeConfig.Download_log = RunTimeConfig.RunTimeConfig.output != ""
-    RunTimeConfig.RunTimeConfig.Downloag_log_ = args.Download_log != ""
-
     no_progress = getattr(args, "no_progress", False)
     return CliContext(
         platform=args.platform,
@@ -138,6 +144,8 @@ def apply_args(args: argparse.Namespace) -> CliContext:
         output=args.output,
         login=args.login,
         url=args.url,
+        format=getattr(args, "format", "") or "",
+        password=getattr(args, "zip_password", "") or "",
         cookies={},
         show_progress=not no_progress,
     )
@@ -164,8 +172,7 @@ def login_if_needed(ctx: CliContext) -> None:
         return
     from platform_cli.core.bilibili import login
 
-    ctx.cookies = login.Auto(ctx.login)
-    RunTimeConfig.RunTimeConfig.cookies = ctx.cookies
+    ctx.cookies = login.auto(ctx.login)
 
 
 def bilibili_use(ctx: CliContext) -> int:
@@ -200,13 +207,28 @@ def log_target(args: argparse.Namespace) -> pathlib.Path | None:
     """
     计算日志落盘路径（无需落盘时返回 None）。
 
-    优先 ``--Download-log``；否则回落到 output 同名 ``.log``（仅当 output 非空）。
+    优先 ``--Download-log``（原样使用）；否则回落到 ``log/`` 下与 output 同名的
+    ``.log``（仅当 output 非空）。日志统一收进 ``log/`` 目录，避免产物同级散落
+    ``.log`` 弄脏工作目录。
+
+    :param args: 解析后的命令行参数
+    :return: 日志路径；无需落盘时为 None
     """
     if getattr(args, "Download_log", ""):
         return pathlib.Path(args.Download_log)
-    if RunTimeConfig.RunTimeConfig.Download_log and args.output:
-        return pathlib.Path(args.output).with_suffix(".log")
+    if getattr(args, "output", ""):
+        return log_path_for_output(args.output)
     return None
+
+
+def log_path_for_output(output: str) -> pathlib.Path:
+    """
+    由产物路径推出统一日志路径：``log/<产物名>.log``。
+
+    :param output: 产物路径（如 ``out/video.mp4``）
+    :return: ``log/video.log``（只取文件名，统一平铺到 LOG_DIR）
+    """
+    return LOG_DIR / pathlib.Path(output).with_suffix(".log").name
 
 
 def write_logs(path: pathlib.Path | None) -> None:
@@ -216,20 +238,6 @@ def write_logs(path: pathlib.Path | None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding=encoding) as f:
         f.writelines("\n".join(_log))
-
-
-def _invoke_use(use, ctx: CliContext) -> int:
-    """
-    调用平台分发函数，兼容零参形式。
-
-    历史代码与测试通过 monkeypatch 用零参可调用对象替换 ``Bilibili_use``，
-    此时按零参调用；正式实现接收 :class:`CliContext`。
-    """
-    try:
-        inspect.signature(use).bind(ctx)
-    except (TypeError, ValueError):
-        return use()
-    return use(ctx)
 
 
 def main(argv: list[str] | None = None, use=None) -> int:
@@ -245,7 +253,7 @@ def main(argv: list[str] | None = None, use=None) -> int:
 
     resolved = sys.argv[1:] if argv is None else list(argv)
     if not resolved:
-        # 不带任何参数时进入交互式壳；带参数时行为与以前完全一致
+        # 不带任何参数时进入交互式壳；带参数时走命令行壳
         from platform_cli.repl.entry import main as repl_main
 
         return repl_main([])
@@ -257,7 +265,7 @@ def main(argv: list[str] | None = None, use=None) -> int:
     # 统一接入网络核心：设置代理模式，内核共享会话会跟随该模式
     net.session.set_proxy_mode(args.proxy)
 
-    code = _invoke_use(use, ctx)
+    code = use(ctx)
     write_logs(log_target(args))
     return code
 

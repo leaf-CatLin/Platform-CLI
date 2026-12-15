@@ -218,7 +218,7 @@ def get_user_info(cookies: dict) -> UserInfo | None:
         log("get_user_info: cookies 为空", "WARN")
         return None
 
-    info = login.Auth(cookies)
+    info = login.auth(cookies)
     if not isinstance(info, dict):
         # Auth 返回 ("Error", msg) 或 None
         msg = info[1] if isinstance(info, tuple) else str(info)

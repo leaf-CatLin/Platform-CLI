@@ -1,7 +1,8 @@
 """cookies 导出内核（文本 / 自定义加密 ZIP）。
 
-无全局状态、无交互：路径、cookies、密码全部由调用方显式传入，
-交互（询问导出方式 / ZIP 密码）留在 CLI 壳。
+无全局状态、无交互：路径、cookies、密码全部由调用方显式传入。
+「问用户要导出方式、要 ZIP 密码」属于壳的职责，由各壳的
+:class:`~platform_cli.cli.actions.ActionParam` 规格声明式描述。
 """
 
 from platform_cli.core.cookies.txt import to_mozilla_text, write_txt

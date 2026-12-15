@@ -70,7 +70,7 @@ def login_auto(source: str | dict, password: str | None = None) -> dict:
     :param password: ZIP 密码（可选）
     :return: cookies 字典；失败返回 ``{}``
     """
-    return login.Auto(source, password)
+    return login.auto(source, password)
 
 
 def get_user_info(cookies: dict):

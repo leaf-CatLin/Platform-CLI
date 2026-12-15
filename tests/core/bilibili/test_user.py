@@ -185,7 +185,7 @@ def test_str_contains_chinese_labels():
 
 def test_get_user_info_success(monkeypatch):
     calls = []
-    monkeypatch.setattr(login, "Auth", lambda c: calls.append(c) or NAV_OK)
+    monkeypatch.setattr(login, "auth", lambda c: calls.append(c) or NAV_OK)
     u = get_user_info({"SESSDATA": "x"})
     assert isinstance(u, UserInfo)
     assert u.uname == "测试用户"
@@ -202,25 +202,25 @@ def test_get_user_info_empty_cookies():
 
 
 def test_get_user_info_http_error(monkeypatch):
-    monkeypatch.setattr(login, "Auth", lambda c: ("Error", "get User info then 500"))
+    monkeypatch.setattr(login, "auth", lambda c: ("Error", "get User info then 500"))
     assert get_user_info({"SESSDATA": "x"}) is None
 
 
 def test_get_user_info_business_error(monkeypatch):
     monkeypatch.setattr(
-        login, "Auth", lambda c: {"code": -101, "message": "账号未登录"}
+        login, "auth", lambda c: {"code": -101, "message": "账号未登录"}
     )
     assert get_user_info({"SESSDATA": "x"}) is None
 
 
 def test_get_user_info_not_logged_in(monkeypatch):
     not_login = {"code": 0, "data": {"isLogin": False}}
-    monkeypatch.setattr(login, "Auth", lambda c: not_login)
+    monkeypatch.setattr(login, "auth", lambda c: not_login)
     assert get_user_info({"SESSDATA": "x"}) is None
 
 
 def test_get_user_info_no_data(monkeypatch):
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
     assert get_user_info({"SESSDATA": "x"}) is None
 
 

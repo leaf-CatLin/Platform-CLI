@@ -19,13 +19,17 @@ from .progress import NullProgress, ProgressBar
 
 @dataclass
 class CliContext:
-    """一次 CLI 调用的全部输入（由 :mod:`platform_cli.cli.main` 填充）。"""
+    """一次调用的全部输入（由各壳填充：CLI 来自 argparse，REPL 来自交互收集）。"""
 
     platform: str = ""
     action: str = ""
     output: str = ""
     login: str = ""
     url: str = ""
+    #: cookies 导出格式（``txt`` / ``zip``），仅 DownloadUserInfo 使用
+    format: str = ""
+    #: ZIP 密码（留空不加密），仅 ``format == "zip"`` 时生效
+    password: str = ""
     cookies: dict = field(default_factory=dict)
     show_progress: bool = True
 
@@ -76,32 +80,34 @@ def bilibili_get_user_info(ctx: CliContext) -> int:
 
 
 def bilibili_download_user_info(ctx: CliContext) -> int:
-    """DownloadUserInfo：登录后交互式导出 cookies（txt 或加密 ZIP）。"""
+    """DownloadUserInfo：导出当前登录的 cookies（txt 或加密 ZIP）。
+
+    导出方式由 ``ctx.format`` 决定（``txt`` / ``zip``），ZIP 密码取自
+    ``ctx.password``。本函数不做任何交互——询问逻辑在壳的参数收集器里。
+    """
     from platform_cli.core.cookies import export_zip, write_txt
     from platform_cli.logs import log
 
     if not _require_login(ctx):
         return EXIT_AUTH
 
-    output.print_block(
-        "请选择您的导出方式:\n\t1.cookies.txt导出\n\t2.自定义ZIP导出(安全，但也仅有本软件可加载)"
-    )
-    choice = input("请选择(1/2):")
-    while choice not in ["1", "2"]:
-        choice = input("输入非法,请重新输入(1/2):")
-
     if not ctx.output:
         output.print_line("请用-o/--output 指定导出路径")
         return EXIT_USAGE
 
-    if choice == "1":
+    fmt = (ctx.format or "txt").lower()
+    if fmt == "txt":
         write_txt(ctx.output, ctx.cookies)
         log(f"已导出 cookies.txt 到 {ctx.output}")
         return EXIT_OK
 
-    password = input("请输入ZIP密码(留空不加密):")
-    path = export_zip(ctx.output, ctx.cookies, password=password or None)
+    # 导出 ZIP 时补齐 .zip 后缀（沿用旧 CLI 的路径习惯，避免产物无扩展名）
+    zip_path = ctx.output
+    if not zip_path.lower().endswith(".zip"):
+        zip_path += ".zip"
+    path = export_zip(zip_path, ctx.cookies, password=ctx.password or None)
     log(f"已导出加密 ZIP 到 {path}")
+    output.print_line(f"已导出: {path}")
     return EXIT_OK
 
 
@@ -141,22 +147,41 @@ def bilibili_download_video(ctx: CliContext) -> int:
     return EXIT_OK
 
 
+#: 参数交互类型：普通文本 / 单选 / 密钥（输入时不回显）
+KIND_TEXT = "text"
+KIND_CHOICE = "choice"
+KIND_SECRET = "secret"
+
+
 @dataclass(frozen=True)
 class ActionParam:
-    """一个动作的参数规格（供交互式壳按需询问）。
+    """一个动作的参数规格（声明式描述，供各壳按需渲染）。
 
-    只描述「这个动作需要哪些输入、该怎么问」，不含任何终端交互代码，
-    因此命令行壳与 REPL 壳可以共用同一份规格。
+    只描述「这个动作需要哪些输入、该怎么问、可选值有哪些」，不含任何终端
+    交互代码，因此命令行壳与 REPL 壳可以共用同一份规格。
     """
 
     #: 对应的 :class:`CliContext` 字段名
     name: str
     #: 交互式询问时的提示语（不含冒号）
     prompt: str
-    #: 命令行别名，交互式壳用于解析 ``-u/--url`` 这类内联写法
+    #: 命令行别名，壳用于解析 ``-u/--url`` 这类内联写法
     options: tuple[str, ...] = ()
     #: 是否必填（必填项缺失时交互式壳会追问）
     required: bool = True
+    #: 交互类型：``text`` / ``choice`` / ``secret``
+    kind: str = KIND_TEXT
+    #: 可选值及说明 ``(value, 说明)``，仅 ``kind="choice"`` 使用
+    choices: tuple[tuple[str, str], ...] = ()
+    #: 缺省值（交互式壳直接回车时采用；空字符串表示无默认值）
+    default: str = ""
+    #: 生效条件 ``(字段名, 期望值)``：仅当该字段已等于期望值时才询问本项
+    when: tuple[str, str] | None = None
+
+    @property
+    def option_text(self) -> str:
+        """全部可选值的 value 列表（用于非法输入提示）。"""
+        return "/".join(value for value, _ in self.choices)
 
 
 #: 平台 → 动作 → 参数规格（与 :data:`ACTIONS` 保持一一对应）
@@ -164,11 +189,45 @@ ACTION_PARAMS: dict[str, dict[str, tuple[ActionParam, ...]]] = {
     "BILIBILI": {
         "GetUserInfo": (
             ActionParam(
-                "output", "用户信息导出路径(留空则不导出)", ("-o", "--output"), False
+                "login",
+                "凭证(cookies.txt/.json/.zip/.har，可留空)",
+                ("-l", "--login"),
+                False,
+            ),
+            ActionParam(
+                "output",
+                "用户信息导出路径(留空则不导出)",
+                ("-o", "--output"),
+                False,
             ),
         ),
         "DownloadUserInfo": (
+            ActionParam(
+                "login",
+                "凭证(cookies.txt/.json/.zip/.har，可留空)",
+                ("-l", "--login"),
+                False,
+            ),
             ActionParam("output", "导出路径(cookies.txt/.zip)", ("-o", "--output")),
+            ActionParam(
+                "format",
+                "导出方式(1.cookies.txt导出 2.自定义ZIP导出(安全，但也仅有本软件可加载))",
+                ("-f", "--format"),
+                True,
+                KIND_CHOICE,
+                (("txt", "cookies.txt导出"), ("zip", "自定义ZIP导出(仅本软件可加载)")),
+                "txt",
+            ),
+            ActionParam(
+                "password",
+                "ZIP密码(留空不加密)",
+                ("-p", "--zip-password"),
+                False,
+                KIND_SECRET,
+                (),
+                "",
+                ("format", "zip"),
+            ),
         ),
         "DownloadVideo": (
             ActionParam("url", "视频链接(BV号或URL)", ("-u", "--url")),

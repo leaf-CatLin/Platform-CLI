@@ -1,3 +1,9 @@
+"""bilibili 登录内核：从各类凭证来源解析 cookies 并校验登录态。
+
+所有函数都是纯函数式入口：凭证与密码由调用方显式传入，不读全局配置、
+不做交互（询问路径/密码留在壳里）。
+"""
+
 import hashlib
 import hmac
 import http.cookiejar
@@ -13,34 +19,51 @@ from platform_cli.logs import encoding, log
 session = net.session
 
 
-def Use():
+def use() -> None:
+    """设置 bilibili 接口必需的 Referer 请求头。"""
     session.headers["Referer"] = "https://www.bilibili.com"
 
 
-def Auto(file: str, password: str | None = None):
-    Use()
+def auto(file: str | dict, password: str | None = None) -> dict:
+    """
+    自动识别凭证来源并登录。
+
+    支持 ``.txt`` / ``.json`` / ``.zip`` / ``.har`` 文件路径、JSON 文本、
+    以及直接传入的 cookies 字典。
+
+    :param file: 凭证来源（路径 / JSON 文本 / dict）
+    :param password: ZIP 密码（仅 ``.zip`` 需要）
+    :return: cookies 字典；失败返回 ``{}``
+    """
+    use()
     if isinstance(file, str):
         if file[-4:].upper() == ".txt".upper():
-            return LoginFromCookiesFile(file)
+            return login_from_cookies_file(file)
         elif file[-5:].upper() == ".json".upper():
-            return LoginFromJson(file)
+            return login_from_json(file)
         elif file[-4:].upper() == ".zip".upper():
-            return LoginFromZIP(file, password)
+            return login_from_zip(file, password)
         elif file[-4:].upper() == ".har".upper():
-            return LoginFromHAR(file)
+            return login_from_har(file)
         elif file[0] == "{" and file[-1] == "}":
-            return LoginFromCookiesDist(json.loads(file))
+            return login_from_cookies_dist(json.loads(file))
         else:
             log(f"Can`t find login way open way:{file}", "Error")
             return {}
     elif isinstance(file, dict):
-        return LoginFromCookiesDist(file)
+        return login_from_cookies_dist(file)
 
     return {}
 
 
-def LoginFromCookiesDist(cookies: dict) -> dict:
-    info = Auth(cookies)
+def login_from_cookies_dist(cookies: dict) -> dict:
+    """
+    校验并返回 cookies 字典。
+
+    :param cookies: cookies 字典
+    :return: 登录有效时返回原字典，否则 ``{}``
+    """
+    info = auth(cookies)
     if not isinstance(info, dict):
         return {}
     if info["code"] in ["0", 0]:
@@ -48,14 +71,15 @@ def LoginFromCookiesDist(cookies: dict) -> dict:
     return {}
 
 
-def LoginFromCookiesFile(file: str) -> dict:
+def login_from_cookies_file(file: str) -> dict:
     """
-    从cookies.txt中登录
-    :param file: cookies.txt 文件目录
-    :return:
+    从 cookies.txt（Mozilla/Netscape 格式）中登录。
+
+    :param file: cookies.txt 文件路径
+    :return: cookies 字典；失败返回 ``{}``
     """
     if not isinstance(file, str):
-        log("bilibili->login->LoginFromCookiesFile arg:file type != str", "Error")
+        log("bilibili->login->login_from_cookies_file arg:file type != str", "Error")
         return {}
     if not os.path.isfile(file):
         log(f"Can`t find file{file}", "Error")
@@ -66,7 +90,7 @@ def LoginFromCookiesFile(file: str) -> dict:
 
     cookies_dist = {c.name: c.value for c in cj}
 
-    info = Auth(cookies_dist)
+    info = auth(cookies_dist)
     if not isinstance(info, dict):
         return {}
     if info["code"] in ["0", 0]:
@@ -74,11 +98,12 @@ def LoginFromCookiesFile(file: str) -> dict:
     return {}
 
 
-def LoginFromHAR(file: str) -> dict:
+def login_from_har(file: str) -> dict:
     """
-    从HAR文件中获取
-    :param file: HAR文件目录
-    :return:
+    从浏览器导出的 HAR 文件中提取并校验 cookies。
+
+    :param file: HAR 文件路径
+    :return: cookies 字典；失败返回 ``{}``
     """
 
     def _extract_cookies_from_har(_data: dict) -> dict:
@@ -133,7 +158,7 @@ def LoginFromHAR(file: str) -> dict:
         return merged
 
     if not isinstance(file, str):
-        log("bilibili->login->LoginFromHAR arg:file type != str", "Error")
+        log("bilibili->login->login_from_har arg:file type != str", "Error")
         return {}
     if not os.path.isfile(file):
         log(f"Can`t find file{file}", "Error")
@@ -152,7 +177,7 @@ def LoginFromHAR(file: str) -> dict:
         log("HAR 中未找到任何 cookie", "Error")
         return {}
 
-    info = Auth(cookies)
+    info = auth(cookies)
     if not isinstance(info, dict):
         return {}
     if info["code"] in ["0", 0]:
@@ -160,22 +185,25 @@ def LoginFromHAR(file: str) -> dict:
     return {}
 
 
-def LoginFromJson(file: str):
+def login_from_json(file: str) -> dict:
     """
-    从JSON中加载
+    从 cookies 的 JSON 文件中登录。
+
+    :param file: JSON 文件路径
+    :return: cookies 字典；失败返回 ``{}``
     """
     if not isinstance(file, str):
-        log("bilibili->login->LoginFromJSON arg:file type != str", "Error")
+        log("bilibili->login->login_from_json arg:file type != str", "Error")
         return {}
     if not os.path.isfile(file):
         log(f"Can`t find file{file}", "Error")
         return {}
 
     with open(file, "r", encoding=encoding) as f:
-        Cookies_data = f.read()
-    cookies = json.loads(Cookies_data)
+        cookies_data = f.read()
+    cookies = json.loads(cookies_data)
 
-    info = Auth(cookies)
+    info = auth(cookies)
     if not isinstance(info, dict):
         return {}
     if info["code"] in ["0", 0]:
@@ -183,16 +211,18 @@ def LoginFromJson(file: str):
     return {}
 
 
-def LoginFromZIP(file: str, password: str | None = None) -> dict:
+def login_from_zip(file: str, password: str | None = None) -> dict:
     """
-    从自定义ZIP中加载
+    从自定义 ZIP 中加载（本软件导出的加密格式）。
+
     ZIP 解压后应包含:
-      cookies.txt # cookies本体(Mozilla/Netscape 格式)
-      cookies.mac # cookies校验文件(HMAC-SHA256)
-      cookies.salt # cookies校验文件的盐
-    :param file: ZIP文件目录
-    :param password: ZIP 密码（若 ZIP 已加密；ZIP.main() 生成时会询问，留空即不设置）
-    :return: cookies dict / {}（失败）
+      cookies.txt # cookies 本体(Mozilla/Netscape 格式)
+      cookies.mac # cookies 校验文件(HMAC-SHA256)
+      cookies.salt # cookies 校验文件的盐
+
+    :param file: ZIP 文件路径
+    :param password: ZIP 密码（若 ZIP 已加密）
+    :return: cookies 字典；失败返回 ``{}``
     """
 
     def _read_zip_cookies(_file: str, _password: str | None = None):
@@ -267,7 +297,7 @@ def LoginFromZIP(file: str, password: str | None = None) -> dict:
         return parsed
 
     if not isinstance(file, str):
-        log("bilibili->login->LoginFromZIP arg:file type != str", "Error")
+        log("bilibili->login->login_from_zip arg:file type != str", "Error")
         return {}
     if not os.path.isfile(file):
         log(f"Can`t find file{file}", "Error")
@@ -286,7 +316,7 @@ def LoginFromZIP(file: str, password: str | None = None) -> dict:
         log("cookies.txt 为空或解析失败", "Error")
         return {}
 
-    info = Auth(cookies)
+    info = auth(cookies)
     if not isinstance(info, dict):
         return {}
     if info["code"] in ["0", 0]:
@@ -294,15 +324,16 @@ def LoginFromZIP(file: str, password: str | None = None) -> dict:
     return {}
 
 
-def Auth(cookies: dict | None = None) -> dict | tuple[str, str]:
+def auth(cookies: dict | None = None) -> dict | tuple[str, str]:
     """
-    通过Cookies完成对哔哩哔哩用户的拉取
-    :param cookies: cookies
-    :return:
+    通过 cookies 调用 nav 接口，拉取登录用户信息。
+
+    :param cookies: cookies 字典
+    :return: nav 接口 JSON；网络失败返回 ``("Error", 说明)``
     """
     if cookies is None:
         cookies = {}
-    Use()
+    use()
     response = session.get(
         "https://api.bilibili.com/x/web-interface/nav",
         cookies=cookies,
@@ -315,12 +346,13 @@ def Auth(cookies: dict | None = None) -> dict | tuple[str, str]:
     return response.json()
 
 
-# ---- 内核推荐 API（snake_case），旧 CamelCase 名称保留兼容 ----
-use = Use
-auto = Auto
-auth = Auth
-login_from_cookies_dist = LoginFromCookiesDist
-login_from_cookies_file = LoginFromCookiesFile
-login_from_har = LoginFromHAR
-login_from_json = LoginFromJson
-login_from_zip = LoginFromZIP
+__all__ = [
+    "auth",
+    "auto",
+    "login_from_cookies_dist",
+    "login_from_cookies_file",
+    "login_from_har",
+    "login_from_json",
+    "login_from_zip",
+    "use",
+]

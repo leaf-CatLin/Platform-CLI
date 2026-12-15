@@ -10,12 +10,10 @@ dependencies = [
 ]
 
 [project.scripts]
-platform-cli = "main:main"
+platform-cli = "platform_cli.cli.main:main"
 
 [tool.setuptools]
 packages = [
-    "bilibili",
-    "cookiesZIP",
     "platform_cli",
     "platform_cli.cli",
     "platform_cli.core",
@@ -29,7 +27,7 @@ target-version = "py310"
 
 [tool.ruff.lint]
 # 忽略项分三类：
-# 1) 项目既定约定：GetVideo/ZIP/cookiesTXT 等模块名是公开 API，重命名会破坏调用方与文档；
+# 1) 项目既定约定：内核里少量函数沿用历史命名（如 login.use），属公开 API；
 # 2) 网络层容错降级有意宽泛捕获异常；
 # 3) 语义等价的“无效改动”：这些规则只改变写法、不改变行为，强制修复只会制造噪音 diff，
 #    由代码评审决定，不纳入 CI 阻断（如可变默认参数 cookies: dict = {} → dict | None = None）。

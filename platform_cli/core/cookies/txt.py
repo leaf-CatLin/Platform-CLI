@@ -1,7 +1,6 @@
 """cookies 文本导出内核（Mozilla/Netscape 格式）。
 
-原 ``cookiesZIP/cookiesTXT.py`` 的纯函数部分迁入；交互与全局配置留在壳里，
-输出路径与 cookies 由调用方显式传入。
+纯函数：输出路径与 cookies 由调用方显式传入，不做交互，不读全局配置。
 """
 
 import http.cookiejar
@@ -11,7 +10,7 @@ from http.cookiejar import Cookie
 def to_mozilla_text(cookies: dict) -> str:
     """
     把 cookies 字典序列化为 Mozilla/Netscape 格式文本（供 ZIP 导出复用）。
-    格式与 MozillaCookieJar.save 的落盘内容一致(cookiesTXT.main 直接写文件)。
+    格式与 MozillaCookieJar.save 的落盘内容一致。
     """
     lines = [
         "# Netscape HTTP Cookie File",

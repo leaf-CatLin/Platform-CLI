@@ -23,7 +23,7 @@ from platform_cli.core.bilibili import login
 
 
 def _make_cookies_zip(path, cookies, salt_hex="a" * 32, tamper=False, mac_salt=None):
-    """构造自定义 cookies 打包 ZIP（与 cookiesZIP.ZIP.build_zip 同构）。
+    """构造自定义 cookies 打包 ZIP（与 cookies.zip.build_zip 同构）。
 
     - tamper=True 时：写入篡改后的 cookies.txt，但 mac 仍基于原始文本计算。
     - mac_salt 可单独指定 mac 的 key（默认同 salt_hex），用于模拟 salt 非法 hex。
@@ -172,17 +172,17 @@ def _make_encrypted_zip(path, members, password: bytes):
 
 
 def test_module_session_config():
-    """login.session 复用共享代理会话，且 Use() 总会设置 bilibili Referer。"""
+    """login.session 复用共享代理会话，且 use() 总会设置 bilibili Referer。"""
     assert login.session is sessionModel.session
     assert login.session.trust_env is False
     assert login.session.verify == sessionModel.verify
     assert login.session.headers.get("User-Agent") == sessionModel.headers["User-Agent"]
-    # Referer 由 Use() 懒设置（可能被其他模块覆盖，但 Use() 总会重置为 bilibili 根 Referer）
-    login.Use()
+    # Referer 由 use() 懒设置（可能被其他模块覆盖，但 use() 总会重置为 bilibili 根 Referer）
+    login.use()
     assert login.session.headers.get("Referer") == "https://www.bilibili.com"
 
 
-# ---------- Auth ----------
+# ---------- auth ----------
 
 
 class FakeResponse:
@@ -201,56 +201,56 @@ def test_auth_success(monkeypatch):
     monkeypatch.setattr(
         login.session, "get", lambda *a, **k: FakeResponse(200, payload)
     )
-    assert login.Auth({"SESSDATA": "x"}) == payload
+    assert login.auth({"SESSDATA": "x"}) == payload
 
 
 def test_auth_http_error(monkeypatch):
     """非 200 时返回 ("Error", 消息)，消息内带状态码。"""
     monkeypatch.setattr(login.session, "get", lambda *a, **k: FakeResponse(500))
-    result = login.Auth({"SESSDATA": "x"})
+    result = login.auth({"SESSDATA": "x"})
     assert isinstance(result, tuple)
     assert result[0] == "Error"
     assert "500" in result[1]
 
 
-# ---------- LoginFromCookiesDist ----------
+# ---------- login_from_cookies_dist ----------
 
 
 def test_login_from_cookies_dist_success(monkeypatch):
-    """Auth 返回 code==0（int）时原样返回 cookies。"""
+    """auth 返回 code==0（int）时原样返回 cookies。"""
     cookies = {"SESSDATA": "abc"}
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromCookiesDist(cookies) == cookies
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_cookies_dist(cookies) == cookies
 
 
 def test_login_from_cookies_dist_code_str_zero(monkeypatch):
     """code 为字符串 "0" 同样算登录成功。"""
     cookies = {"SESSDATA": "abc"}
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": "0"})
-    assert login.LoginFromCookiesDist(cookies) == cookies
+    monkeypatch.setattr(login, "auth", lambda c: {"code": "0"})
+    assert login.login_from_cookies_dist(cookies) == cookies
 
 
 def test_login_from_cookies_dist_bad_code(monkeypatch):
     """code 非 0（如 -101）时返回 {}。"""
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": -101})
-    assert login.LoginFromCookiesDist({"SESSDATA": "x"}) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": -101})
+    assert login.login_from_cookies_dist({"SESSDATA": "x"}) == {}
 
 
 def test_login_from_cookies_dist_non_dict_info(monkeypatch):
-    """Auth 返回非 dict（如错误 tuple）时返回 {}。"""
-    monkeypatch.setattr(login, "Auth", lambda c: ("Error", "boom"))
-    assert login.LoginFromCookiesDist({"SESSDATA": "x"}) == {}
+    """auth 返回非 dict（如错误 tuple）时返回 {}。"""
+    monkeypatch.setattr(login, "auth", lambda c: ("Error", "boom"))
+    assert login.login_from_cookies_dist({"SESSDATA": "x"}) == {}
 
 
-# ---------- LoginFromCookiesFile ----------
+# ---------- login_from_cookies_file ----------
 
 
 def test_login_from_cookies_file_not_str():
-    assert login.LoginFromCookiesFile(123) == {}
+    assert login.login_from_cookies_file(123) == {}
 
 
 def test_login_from_cookies_file_not_exist(tmp_path):
-    assert login.LoginFromCookiesFile(str(tmp_path / "nope.txt")) == {}
+    assert login.login_from_cookies_file(str(tmp_path / "nope.txt")) == {}
 
 
 def _write_netscape_cookie_file(path, name="SESSDATA", value="abc123"):
@@ -262,72 +262,72 @@ def _write_netscape_cookie_file(path, name="SESSDATA", value="abc123"):
 
 
 def test_login_from_cookies_file_success(tmp_path, monkeypatch):
-    """cookies.txt 能解析出 name/value 字典，且 Auth 通过时返回该字典。"""
+    """cookies.txt 能解析出 name/value 字典，且 auth 通过时返回该字典。"""
     p = tmp_path / "cookies.txt"
     _write_netscape_cookie_file(p)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromCookiesFile(str(p)) == {"SESSDATA": "abc123"}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_cookies_file(str(p)) == {"SESSDATA": "abc123"}
 
 
 def test_login_from_cookies_file_bad_code(tmp_path, monkeypatch):
     p = tmp_path / "cookies.txt"
     _write_netscape_cookie_file(p)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": -101})
-    assert login.LoginFromCookiesFile(str(p)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": -101})
+    assert login.login_from_cookies_file(str(p)) == {}
 
 
-# ---------- LoginFromJson ----------
+# ---------- login_from_json ----------
 
 
 def test_login_from_json_not_str():
-    assert login.LoginFromJson(["a"]) == {}
+    assert login.login_from_json(["a"]) == {}
 
 
 def test_login_from_json_not_exist(tmp_path):
-    assert login.LoginFromJson(str(tmp_path / "nope.json")) == {}
+    assert login.login_from_json(str(tmp_path / "nope.json")) == {}
 
 
 def test_login_from_json_success(tmp_path, monkeypatch):
-    """JSON 文件内容被 json.loads 后传入 Auth，通过时原样返回。"""
+    """JSON 文件内容被 json.loads 后传入 auth，通过时原样返回。"""
     payload = {"SESSDATA": "abc"}
     p = tmp_path / "cookies.json"
     p.write_text(json.dumps(payload), encoding=encoding)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromJson(str(p)) == payload
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_json(str(p)) == payload
 
 
 def test_login_from_json_bad_code(tmp_path, monkeypatch):
     p = tmp_path / "cookies.json"
     p.write_text(json.dumps({"SESSDATA": "abc"}), encoding=encoding)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": -101})
-    assert login.LoginFromJson(str(p)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": -101})
+    assert login.login_from_json(str(p)) == {}
 
 
-# ---------- Auto 分派 ----------
+# ---------- auto 分派 ----------
 
 
 def test_auto_dispatch_txt(monkeypatch):
-    monkeypatch.setattr(login, "LoginFromCookiesFile", lambda f: {"SESSDATA": "t"})
-    assert login.Auto("cookies.txt") == {"SESSDATA": "t"}
+    monkeypatch.setattr(login, "login_from_cookies_file", lambda f: {"SESSDATA": "t"})
+    assert login.auto("cookies.txt") == {"SESSDATA": "t"}
 
 
 def test_auto_dispatch_json(monkeypatch):
-    monkeypatch.setattr(login, "LoginFromJson", lambda f: {"SESSDATA": "j"})
-    assert login.Auto("cookies.json") == {"SESSDATA": "j"}
+    monkeypatch.setattr(login, "login_from_json", lambda f: {"SESSDATA": "j"})
+    assert login.auto("cookies.json") == {"SESSDATA": "j"}
 
 
 def test_auto_dispatch_zip(monkeypatch):
-    """Auto 把 .zip 文件分派给 LoginFromZIP，并透传 password。"""
+    """auto 把 .zip 文件分派给 login_from_zip，并透传 password。"""
     monkeypatch.setattr(
-        login, "LoginFromZIP", lambda f, password=None: {"SESSDATA": "z"}
+        login, "login_from_zip", lambda f, password=None: {"SESSDATA": "z"}
     )
-    assert login.Auto("cookies.zip") == {"SESSDATA": "z"}
+    assert login.auto("cookies.zip") == {"SESSDATA": "z"}
 
 
 def test_auto_dispatch_har(monkeypatch):
-    """Auto 把 .har 文件分派给 LoginFromHAR。"""
-    monkeypatch.setattr(login, "LoginFromHAR", lambda f: {"SESSDATA": "h"})
-    assert login.Auto("capture.har") == {"SESSDATA": "h"}
+    """auto 把 .har 文件分派给 login_from_har。"""
+    monkeypatch.setattr(login, "login_from_har", lambda f: {"SESSDATA": "h"})
+    assert login.auto("capture.har") == {"SESSDATA": "h"}
 
 
 def test_auto_dispatch_dict_string(monkeypatch):
@@ -335,74 +335,74 @@ def test_auto_dispatch_dict_string(monkeypatch):
     calls = []
     monkeypatch.setattr(
         login,
-        "LoginFromCookiesDist",
+        "login_from_cookies_dist",
         lambda c: calls.append(c) or {"SESSDATA": "d"},
     )
-    assert login.Auto('{"SESSDATA": "d"}') == {"SESSDATA": "d"}
+    assert login.auto('{"SESSDATA": "d"}') == {"SESSDATA": "d"}
     assert calls == [{"SESSDATA": "d"}]
 
 
 def test_auto_unknown_string_returns_empty(monkeypatch):
-    monkeypatch.setattr(login, "LoginFromCookiesFile", lambda f: {"x": "y"})
-    assert login.Auto("unknown_value") == {}
+    monkeypatch.setattr(login, "login_from_cookies_file", lambda f: {"x": "y"})
+    assert login.auto("unknown_value") == {}
 
 
 def test_auto_dict_input_returns_result(monkeypatch):
-    """dict 输入直接走 LoginFromCookiesDist 并返回其结果（已修复：补上 return）。"""
+    """dict 输入直接走 login_from_cookies_dist 并返回其结果（已修复：补上 return）。"""
     calls = []
     monkeypatch.setattr(
-        login, "LoginFromCookiesDist", lambda c: calls.append(c) or {"SESSDATA": "d"}
+        login, "login_from_cookies_dist", lambda c: calls.append(c) or {"SESSDATA": "d"}
     )
-    assert login.Auto({"SESSDATA": "d"}) == {"SESSDATA": "d"}
+    assert login.auto({"SESSDATA": "d"}) == {"SESSDATA": "d"}
     assert calls == [{"SESSDATA": "d"}]
 
 
 def test_auto_dict_input_auth_fail(monkeypatch):
-    """dict 输入经 Auth 校验失败时返回 {}。"""
-    monkeypatch.setattr(login, "LoginFromCookiesDist", lambda c: {})
-    assert login.Auto({"SESSDATA": "bad"}) == {}
+    """dict 输入经 auth 校验失败时返回 {}。"""
+    monkeypatch.setattr(login, "login_from_cookies_dist", lambda c: {})
+    assert login.auto({"SESSDATA": "bad"}) == {}
 
 
-# ---------- LoginFromZIP ----------
+# ---------- login_from_zip ----------
 
 
 def test_login_from_zip_not_str():
-    assert login.LoginFromZIP(123) == {}
+    assert login.login_from_zip(123) == {}
 
 
 def test_login_from_zip_not_exist(tmp_path):
-    assert login.LoginFromZIP(str(tmp_path / "nope.zip")) == {}
+    assert login.login_from_zip(str(tmp_path / "nope.zip")) == {}
 
 
 def test_login_from_zip_success(tmp_path, monkeypatch):
-    """ZIP 内含 cookies.txt/salt/mac，mac 校验通过且 Auth 成功时返回 cookies 字典。"""
+    """ZIP 内含 cookies.txt/salt/mac，mac 校验通过且 auth 成功时返回 cookies 字典。"""
     zpath = tmp_path / "cookies.zip"
     _make_cookies_zip(zpath, {"SESSDATA": "abc", "bili_jct": "def"})
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromZIP(str(zpath)) == {"SESSDATA": "abc", "bili_jct": "def"}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_zip(str(zpath)) == {"SESSDATA": "abc", "bili_jct": "def"}
 
 
 def test_login_from_zip_bad_code(tmp_path, monkeypatch):
     zpath = tmp_path / "cookies.zip"
     _make_cookies_zip(zpath, {"SESSDATA": "abc"})
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": -101})
-    assert login.LoginFromZIP(str(zpath)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": -101})
+    assert login.login_from_zip(str(zpath)) == {}
 
 
 def test_login_from_zip_tampered(tmp_path, monkeypatch):
     """cookies.txt 被篡改（与 mac 不符）时拒绝加载，返回 {}。"""
     zpath = tmp_path / "cookies.zip"
     _make_cookies_zip(zpath, {"SESSDATA": "abc"}, tamper=True)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromZIP(str(zpath)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_zip(str(zpath)) == {}
 
 
 def test_login_from_zip_bad_salt(tmp_path, monkeypatch):
     """salt 非 hex 时 mac 校验失败，返回 {}（不抛异常）。"""
     zpath = tmp_path / "cookies.zip"
     _make_cookies_zip(zpath, {"SESSDATA": "abc"}, salt_hex="not-hex", mac_salt="a" * 32)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromZIP(str(zpath)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_zip(str(zpath)) == {}
 
 
 def test_login_from_zip_missing_member(tmp_path, monkeypatch):
@@ -412,8 +412,8 @@ def test_login_from_zip_missing_member(tmp_path, monkeypatch):
     with zipfile.ZipFile(zpath, "w") as zf:
         zf.writestr("cookies.txt", text)
         zf.writestr("cookies.salt", "a" * 32)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromZIP(str(zpath)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_zip(str(zpath)) == {}
 
 
 def test_login_from_zip_password(tmp_path, monkeypatch):
@@ -432,8 +432,8 @@ def test_login_from_zip_password(tmp_path, monkeypatch):
         ],
         password=b"secret",
     )
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromZIP(str(zpath), password="secret") == {"SESSDATA": "abc"}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_zip(str(zpath), password="secret") == {"SESSDATA": "abc"}
 
 
 def test_login_from_zip_wrong_password(tmp_path, monkeypatch):
@@ -452,46 +452,46 @@ def test_login_from_zip_wrong_password(tmp_path, monkeypatch):
         ],
         password=b"secret",
     )
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromZIP(str(zpath), password="wrong") == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_zip(str(zpath), password="wrong") == {}
 
 
 def test_login_from_zip_roundtrip_from_build_zip(tmp_path, monkeypatch):
-    """端到端：ZIP.build_zip(password=...) 导出的加密 ZIP 可被 LoginFromZIP 读回。"""
+    """端到端：build_zip(password=...) 导出的加密 ZIP 可被 login_from_zip 读回。"""
     zpath = tmp_path / "cookies.zip"
     cookies = {"SESSDATA": "rt", "bili_jct": "rt2"}
-    # 用 cookiesZIP.ZIP 的加密写入器（区别于本文件自绘的 _make_encrypted_zip）
+    # 用内核的加密写入器（区别于本文件自绘的 _make_encrypted_zip）
     zip_core.build_zip(str(zpath), cookies, password="secret")
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromZIP(str(zpath), password="secret") == cookies
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_zip(str(zpath), password="secret") == cookies
 
 
 def test_login_from_zip_wrong_password_from_build_zip(tmp_path, monkeypatch):
     """端到端：ZIP.build_zip 加密导出的 ZIP 用错误密码读取返回 {}。"""
     zpath = tmp_path / "cookies.zip"
     zip_core.build_zip(str(zpath), {"SESSDATA": "rt"}, password="secret")
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromZIP(str(zpath), password="wrong") == {}
-    assert login.LoginFromZIP(str(zpath)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_zip(str(zpath), password="wrong") == {}
+    assert login.login_from_zip(str(zpath)) == {}
 
 
 def test_login_from_zip_bad_zipfile(tmp_path, monkeypatch):
     """非 zip 文件返回 {}。"""
     p = tmp_path / "not_zip.zip"
     p.write_text("not a zip", encoding=encoding)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromZIP(str(p)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_zip(str(p)) == {}
 
 
-# ---------- LoginFromHAR ----------
+# ---------- login_from_har ----------
 
 
 def test_login_from_har_not_str():
-    assert login.LoginFromHAR(123) == {}
+    assert login.login_from_har(123) == {}
 
 
 def test_login_from_har_not_exist(tmp_path):
-    assert login.LoginFromHAR(str(tmp_path / "nope.har")) == {}
+    assert login.login_from_har(str(tmp_path / "nope.har")) == {}
 
 
 def _make_har(
@@ -518,42 +518,42 @@ def _make_har(
 
 
 def test_login_from_har_success(tmp_path, monkeypatch):
-    """HAR 的 request.cookies 被提取、传给 Auth 且成功时返回 cookies 字典。"""
+    """HAR 的 request.cookies 被提取、传给 auth 且成功时返回 cookies 字典。"""
     p = tmp_path / "capture.har"
     _make_har(p, entries_cookies={"SESSDATA": "har1", "bili_jct": "har2"})
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromHAR(str(p)) == {"SESSDATA": "har1", "bili_jct": "har2"}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_har(str(p)) == {"SESSDATA": "har1", "bili_jct": "har2"}
 
 
 def test_login_from_har_bad_code(tmp_path, monkeypatch):
     p = tmp_path / "capture.har"
     _make_har(p, entries_cookies={"SESSDATA": "har1"})
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": -101})
-    assert login.LoginFromHAR(str(p)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": -101})
+    assert login.login_from_har(str(p)) == {}
 
 
 def test_login_from_har_no_cookies(tmp_path, monkeypatch):
     """HAR 没有任何 cookie 时返回 {}。"""
     p = tmp_path / "capture.har"
     _make_har(p)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromHAR(str(p)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_har(str(p)) == {}
 
 
 def test_login_from_har_invalid_json(tmp_path, monkeypatch):
     """HAR 不是合法 JSON 时返回 {}。"""
     p = tmp_path / "capture.har"
     p.write_text("{not json", encoding=encoding)
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromHAR(str(p)) == {}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_har(str(p)) == {}
 
 
 def test_har_extract_from_cookie_header(tmp_path, monkeypatch):
     """cookie 头也能被提取（浏览器导出的 HAR 常用字段）。"""
     p = tmp_path / "capture.har"
     _make_har(p, request_cookie_header="SESSDATA=aaa; bili_jct=bbb")
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromHAR(str(p)) == {"SESSDATA": "aaa", "bili_jct": "bbb"}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_har(str(p)) == {"SESSDATA": "aaa", "bili_jct": "bbb"}
 
 
 def test_har_extract_prefers_request_cookies(tmp_path, monkeypatch):
@@ -565,5 +565,5 @@ def test_har_extract_prefers_request_cookies(tmp_path, monkeypatch):
         entries_cookies={"SESSDATA": "from-array"},
         request_cookie_header="SESSDATA=from-header",
     )
-    monkeypatch.setattr(login, "Auth", lambda c: {"code": 0})
-    assert login.LoginFromHAR(str(p)) == {"SESSDATA": "from-header"}
+    monkeypatch.setattr(login, "auth", lambda c: {"code": 0})
+    assert login.login_from_har(str(p)) == {"SESSDATA": "from-header"}

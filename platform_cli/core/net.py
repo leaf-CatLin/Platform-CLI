@@ -1,7 +1,7 @@
 """网络内核：带代理池管理的 requests.Session。
 
-原 ``session.py`` 的业务逻辑原样迁入内核，仅把日志输出去掉对外部全局状态
-（``RunTimeConfig.log``）的依赖，改为本包 :func:`platform_cli.logs.log`。
+代理模式由调用方（CLI / REPL / 其他前端）显式设置；日志统一走本包的
+:func:`platform_cli.logs.log`，不依赖任何全局配置对象。
 """
 
 from __future__ import annotations
