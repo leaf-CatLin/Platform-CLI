@@ -21,6 +21,7 @@ packages = [
     "platform_cli.core",
     "platform_cli.core.bilibili",
     "platform_cli.core.cookies",
+    "platform_cli.repl",
 ]
 
 [tool.ruff]

@@ -18,11 +18,14 @@
 ## 2. 分层结构
 
 ```text
-壳（终端交互层）            platform_cli/cli/
+壳（终端交互层）            platform_cli/cli/  命令行壳
   main.py                   参数解析、帮助输出、动作分发
-  actions.py                平台动作注册表与各动作的终端实现
+  actions.py                平台动作注册表、参数规格与各动作的终端实现
   output.py                 stdout / stderr 输出
   progress.py               终端进度条渲染
+                            platform_cli/repl/ 交互式壳
+  entry.py                  进程入口（无参数进交互，有参数转交命令行壳）
+  session.py                命令循环、虚拟目录导航、参数询问
   （仓库根 main.py 为控制台脚本入口）
         │
         │  依赖方向：只允许壳 → 内核，禁止反向
@@ -56,6 +59,26 @@
 | `platform_cli/core/bilibili/video.py` | 视频。DASH m4s 取流、下载、ffmpeg 合并 |
 | `platform_cli/core/cookies/txt.py` | cookies 文本导出（Mozilla/Netscape） |
 | `platform_cli/core/cookies/zip.py` | cookies ZIP 导出（含可选传统 PKWARE 加密） |
+
+### 两个壳
+
+壳可以有多个，彼此平级、互不依赖，都只向下依赖内核：
+
+| 壳 | 位置 | 形态 |
+| --- | --- | --- |
+| 命令行壳 | `platform_cli/cli/` | `argparse` 解析 argv，一次性执行后退出 |
+| 交互式壳 | `platform_cli/repl/` | 读-求值循环，目录式导航 + 动作直呼 + 参数询问 |
+
+两者共用 `actions.py`（动作注册表 `ACTIONS`、参数规格 `ACTION_PARAMS`）、
+`output.py` 与 `progress.py`，并且**交互式壳不重复实现业务分发**：
+
+- 参数规格 `ACTION_PARAMS` / `params_for()` 声明「某动作需要哪些输入、该怎么问」，
+  交互式壳据此追问，命令行壳也可用同一份数据做必填校验；
+- 动作执行复用 `apply_args()` + `bilibili_use()`，因此提示文案、退出码、
+  日志落盘规则与命令行壳天然一致。
+
+`platform_cli/repl/__init__.py` 只做导出，**导入时不得启动循环**；
+进入交互请调用 `platform_cli.repl.main()` 或 `python -m platform_cli.repl`。
 
 ## 3. 依赖规则
 
@@ -305,6 +328,11 @@ except CoreError as exc:
    实时呈现则用第 1 步的 `set_log_sink()`；两者可同时使用（回调负责界面，缓冲区负责落盘）。
 
 6. **不要修改内核来适配壳**。如果发现内核缺少某项能力，正确做法是给内核加「中性的参数或事件」，而不是让内核 `import` 你的壳。
+
+> 现成的参考实现：`platform_cli/repl/` 是本项目的第二个壳。它没有复制一套分发逻辑，
+> 而是复用 `ACTIONS` / `ACTION_PARAMS` / `apply_args()` / `bilibili_use()`，
+> 只额外实现了「命令循环 + 虚拟目录导航 + 参数追问」。新增壳时可照此模式，
+> 避免让每个壳各自维护一份动作列表。
 
 ### 新增平台适配
 

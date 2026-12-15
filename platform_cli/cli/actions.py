@@ -141,6 +141,43 @@ def bilibili_download_video(ctx: CliContext) -> int:
     return EXIT_OK
 
 
+@dataclass(frozen=True)
+class ActionParam:
+    """一个动作的参数规格（供交互式壳按需询问）。
+
+    只描述「这个动作需要哪些输入、该怎么问」，不含任何终端交互代码，
+    因此命令行壳与 REPL 壳可以共用同一份规格。
+    """
+
+    #: 对应的 :class:`CliContext` 字段名
+    name: str
+    #: 交互式询问时的提示语（不含冒号）
+    prompt: str
+    #: 命令行别名，交互式壳用于解析 ``-u/--url`` 这类内联写法
+    options: tuple[str, ...] = ()
+    #: 是否必填（必填项缺失时交互式壳会追问）
+    required: bool = True
+
+
+#: 平台 → 动作 → 参数规格（与 :data:`ACTIONS` 保持一一对应）
+ACTION_PARAMS: dict[str, dict[str, tuple[ActionParam, ...]]] = {
+    "BILIBILI": {
+        "GetUserInfo": (
+            ActionParam(
+                "output", "用户信息导出路径(留空则不导出)", ("-o", "--output"), False
+            ),
+        ),
+        "DownloadUserInfo": (
+            ActionParam("output", "导出路径(cookies.txt/.zip)", ("-o", "--output")),
+        ),
+        "DownloadVideo": (
+            ActionParam("url", "视频链接(BV号或URL)", ("-u", "--url")),
+            ActionParam("output", "输出文件(如 out/video.mp4)", ("-o", "--output")),
+        ),
+    }
+}
+
+
 #: 平台 → 动作注册表（新增平台时在此登记）
 ACTIONS: dict[str, dict[str, ActionHandler]] = {
     "BILIBILI": {
@@ -159,3 +196,17 @@ def supported_platforms() -> list[str]:
 def actions_for(platform: str) -> dict[str, ActionHandler]:
     """返回指定平台的动作表（平台未知时返回空表）。"""
     return ACTIONS.get(platform.upper(), {})
+
+
+def params_for(platform: str, action: str) -> tuple[ActionParam, ...]:
+    """
+    返回指定动作的参数规格（未知平台或动作返回空元组）。
+
+    :param platform: 平台名（大小写不敏感）
+    :param action: 动作名（大小写不敏感）
+    """
+    table = ACTION_PARAMS.get(platform.upper(), {})
+    for name, params in table.items():
+        if name.lower() == action.lower():
+            return params
+    return ()

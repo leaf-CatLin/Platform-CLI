@@ -20,9 +20,15 @@
 - **结构化下载 API**：`platform_cli.core.bilibili.video.download_video()` 支持进度回调，上报 `resolving → downloading → merging → done` 全流程，返回 `DownloadResult`（输出路径 / 临时目录 / 分流路径 / 耗时 / 字节数）；配套 `download_m4s()`、`resolve_bvid()`、`find_ffmpeg()`、`merge_file()`。
 - `DownloadM4SFile()` 追加可选的 `on_progress` 与 `stream` 参数，按分块上报下载进度；原签名与行为保持不变，旧调用方无需改动。
 - CLI 壳 `platform_cli/cli/`：负责终端参数解析、动作分发、输出与进度呈现，与内核分层；内核不感知终端呈现方式。
+- **交互式壳 `platform_cli/repl/`**：第二种终端界面，与命令行壳平级。目录式导航（`cd` / `ls` / `pwd`）+ 动作名直呼，缺少的参数逐项询问；复用命令行壳的动作注册表与 `apply_args()`，提示文案、退出码、日志落盘规则完全一致。
+  - 启动方式：`platform-cli`（不带参数）、`python -m platform_cli.repl`。
+  - 内置命令：`help`、`ls`、`pwd`、`cd`、`login`、`proxy`、`progress`、`clear`、`exit`。
+  - 动作参数规格 `ACTION_PARAMS` / `params_for()` 声明「某动作需要哪些输入、怎么问」，两种壳共用。
+  - 导入 `platform_cli.repl` 无副作用；提示符处 Ctrl-C 只取消当前行，Ctrl-D 正常退出并返回最后一条命令的退出码。
 
 ### 变更
 
+- `platform-cli` 不带任何参数时进入交互式壳；带参数时行为与之前完全一致。
 - 旧顶层模块 `session.py`、`RunTimeConfig.py`、`bilibili/`、`cookiesZIP/` 改为兼容 shim，只转发到内核；旧导入路径与 CamelCase API 保持可用。
 - 网络会话、登录、用户信息、下载、cookies 导出的实现位置迁至 `platform_cli/`，日志改由 `platform_cli.logs` 统一缓冲。
 - 测试按内核模块路径重新组织到 `tests/core/`，断言未改动。

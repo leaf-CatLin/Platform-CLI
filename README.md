@@ -74,6 +74,52 @@ platform-cli <platform> [--Action,-a] [--login,-l] [--output,-o] [--proxy] [--ur
 
 更完整的参数说明与示例见 [`docs/bilibili.md`](./docs/bilibili.md)。
 
+### 交互模式（REPL）
+
+不带任何参数运行，即进入交互式壳：
+
+```bash
+platform-cli
+# 或
+python -m platform_cli.repl
+```
+
+交互模式与命令行**功能等价**：它复用同一份动作注册表，缺少的参数会逐项询问，适合边看提示边操作。
+
+```text
+\>>> ls
+bilibili/
+\>>> cd bilibili
+\bilibili>>> ls
+GetUserInfo
+DownloadUserInfo
+DownloadVideo
+\bilibili>>> DownloadVideo
+视频链接(BV号或URL):BV1Bu1jzgEaS
+输出文件(如 out/video.mp4):out/video.mp4
+已输出: out/video.mp4
+\bilibili>>> exit
+```
+
+内置命令：
+
+| 命令 | 说明 |
+| --- | --- |
+| `help` / `?` | 显示帮助与当前平台可用动作 |
+| `ls` / `dir` | 根目录列出平台，平台内列出动作 |
+| `pwd` | 显示当前虚拟路径 |
+| `cd <目录>` / `cd ..` / `cd \` | 在平台/动作之间移动 |
+| `login [凭证]` | 登录，之后各动作自动复用 cookies |
+| `proxy [模式]` | 设置代理模式 |
+| `progress on\|off` | 开关进度条 |
+| `clear` | 清屏 |
+| `exit` / `quit` / `q` | 退出（也可 Ctrl-D） |
+
+也可以省略 `cd`，直接写 `bilibili/DownloadVideo`；动作名大小写不敏感。
+
+> 虚拟目录只用于**发现**动作（平台 → 动作），`output` 等参数仍是真实文件系统路径。
+> 在提示符处按 Ctrl-C 只取消当前输入行，不会退出会话。
+
 ### 代码调用
 
 不经过命令行，直接调用内核。高层门面把常见动作组合成单个函数，一个动作一个函数，返回值即结果：
