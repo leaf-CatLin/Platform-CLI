@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import argparse
-import pathlib
+import getpass
 import shlex
 from dataclasses import dataclass, field
 
@@ -17,11 +17,19 @@ from platform_cli.cli.actions import (
     EXIT_ERROR,
     EXIT_OK,
     EXIT_USAGE,
+    KIND_CHOICE,
+    KIND_SECRET,
+    ActionParam,
     actions_for,
     params_for,
     supported_platforms,
 )
-from platform_cli.cli.main import apply_args, bilibili_use, write_logs
+from platform_cli.cli.main import (
+    apply_args,
+    bilibili_use,
+    log_path_for_output,
+    write_logs,
+)
 from platform_cli.cli.output import print_line, warn
 from platform_cli.core import net
 
@@ -246,7 +254,7 @@ class ReplSession:
         from platform_cli.core.bilibili import login
 
         try:
-            cookies = login.Auto(source, password)
+            cookies = login.auto(source, password)
         except KeyboardInterrupt:
             warn("已取消")
             return EXIT_ERROR
@@ -347,9 +355,18 @@ class ReplSession:
         self, platform: str, action: str, extra: list[str]
     ) -> dict | None:
         """
-        收集动作参数：先取内联 ``-u/--url`` 写法，再对缺失的必填项逐项询问。
+        收集动作参数：先取内联 ``-x/--xxx`` 写法，再追问缺失的参与项。
 
-        :return: 字段名 → 取值的字典；用户中途留空时返回 None 表示取消
+        追问规则（由 :class:`~platform_cli.cli.actions.ActionParam` 声明）：
+        - 必填项一定追问，跳过即视为取消；
+        - 可选项只有带 ``when`` 条件时才追问（如 ZIP 密码仅在选了 zip 后问）；
+        - 其余可选项不打扰用户，缺省即不提供（如 ``login`` 由会话的
+          ``login`` 命令统一管理，不该每个动作都问一遍）。
+
+        询问方式按 ``kind``：``choice`` 渲染选项并在非法输入时重试、
+        ``secret`` 不回显、``text`` 普通输入。
+
+        :return: 字段名 → 取值的字典；用户放弃必填项时返回 None 表示取消
         """
         specs = params_for(platform, action)
         values: dict[str, str] = {}
@@ -373,18 +390,64 @@ class ReplSession:
             values[matched.name] = rest[index + 1]
             index += 2
 
-        # 缺失项逐项询问
+        # 缺失项按规则追问
         for spec in specs:
             if spec.name in values:
                 continue
-            answer = input(f"{spec.prompt}:")
+            if not self._should_ask(spec, values):
+                continue
+            answer = self._ask(spec)
+            if answer is None:
+                continue
             if not answer:
-                if spec.required:
+                if spec.default:
+                    answer = spec.default
+                elif spec.required:
                     print_line(f"已取消: 缺少 {spec.name}")
                     return None
-                continue
+                else:
+                    continue
             values[spec.name] = answer
         return values
+
+    @staticmethod
+    def _should_ask(spec: ActionParam, values: dict[str, str]) -> bool:
+        """判断某个参数是否该追问用户（见 :meth:`_collect_params` 的规则）。"""
+        if spec.when is not None:
+            field, expected = spec.when
+            return values.get(field, "") == expected
+        return spec.required
+
+    def _ask(self, spec: ActionParam) -> str | None:
+        """
+        询问单个参数。
+
+        :param spec: 参数规格
+        :return: 用户输入；用户中断询问时返回 None（跳过该项）
+        """
+        if spec.kind == KIND_CHOICE:
+            for index, (value, label) in enumerate(spec.choices, start=1):
+                print_line(f"\t{index}.{label} [{value}]")
+            attempt = 0
+            while True:
+                if attempt == 0:
+                    answer = input(f"{spec.prompt}:")
+                else:
+                    answer = input(f"输入非法,请重新输入({spec.option_text}):")
+                answer = answer.strip()
+                if not answer:
+                    return answer
+                # 既接受序号（提示里就是这么列的），也接受取值本身
+                for index, (value, _) in enumerate(spec.choices, start=1):
+                    if answer in (value, str(index)):
+                        return value
+                attempt += 1
+        if spec.kind == KIND_SECRET:
+            try:
+                return getpass.getpass(f"{spec.prompt}:")
+            except (EOFError, OSError):
+                return ""
+        return input(f"{spec.prompt}:")
 
     def _run_action(self, platform: str, action: str, values: dict) -> int:
         """构造上下文并调用命令行壳的动作处理器，返回退出码。"""
@@ -394,6 +457,8 @@ class ReplSession:
             output=values.get("output", ""),
             login=values.get("login", ""),
             url=values.get("url", ""),
+            format=values.get("format", ""),
+            zip_password=values.get("password", ""),
             Download_log="",
             proxy=self.proxy,
             no_progress=not self.show_progress,
@@ -418,9 +483,9 @@ class ReplSession:
         if getattr(ctx, "cookies", None):
             self.cookies = ctx.cookies
 
-        # 与命令行一致：动作产生了 output 才落盘同名 .log
+        # 与命令行一致：动作产生了 output 就把日志落到统一的 log/ 目录
         if ctx.output:
-            write_logs(pathlib.Path(ctx.output).with_suffix(".log"))
+            write_logs(log_path_for_output(ctx.output))
         return code
 
 

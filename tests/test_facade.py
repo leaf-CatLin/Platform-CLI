@@ -12,7 +12,7 @@ def _stub_pipeline(monkeypatch, written=7):
     """把内核取流/下载/合并替换为离线假实现。"""
     monkeypatch.setattr(
         video,
-        "GetM4sFileUrlCandidates",
+        "get_m4s_file_url_candidates",
         lambda *a, **k: (["https://cdn/v"], ["https://cdn/a"]),
     )
 
@@ -29,7 +29,7 @@ def _stub_pipeline(monkeypatch, written=7):
         )
         return written
 
-    monkeypatch.setattr(video, "DownloadM4SFile", fake_download)
+    monkeypatch.setattr(video, "download_m4s_file", fake_download)
     monkeypatch.setattr(
         video, "merge_file", lambda out, files, ffmpeg=None, extra_dirs=None: out
     )

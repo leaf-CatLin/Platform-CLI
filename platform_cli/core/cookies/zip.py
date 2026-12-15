@@ -5,9 +5,9 @@ cookies.txt # cookies本体(Mozilla/Netscape 格式)
 cookies.mac # cookies校验文件(HMAC-SHA256 摘要，防篡改)
 cookies.salt # cookies校验文件的盐(随机盐，hex)
 
-ZIP 密码由调用方传入（如 CLI 壳里用 input 询问，空即为不设置）。
+ZIP 密码由调用方传入（壳从命令行旗标或交互询问取得，空即为不设置）。
 设置了密码时生成传统 PKWARE 加密 ZIP（标准库 zipfile 无法写加密 ZIP，故自绘写入器；
-读取端 zipfile 原生支持用密码读取，LoginFromZIP(file, password=...) 会自动解密后再校验 mac）。
+读取端 zipfile 原生支持用密码读取，login.login_from_zip(file, password=...) 会自动解密后再校验 mac）。
 """
 
 import hashlib
@@ -40,8 +40,8 @@ def _cookies_text(cookies: dict) -> str:
 
 # ---------- 打包清单(platfrom-CLI.json) ----------
 
-# CLI ZIP 打包格式版本。读取侧(bilibili/login.LoginFromZIP)依此判断格式兼容性：
-# 当前版本对应 main.py `--version` 的 CLI 0.0.1 打包产物。
+# CLI ZIP 打包格式版本。读取侧(bilibili/login.login_from_zip)依此判断格式兼容性：
+# 当前版本对应 CLI `--version` 0.0.1 的打包产物。
 ZIP_FORMAT_VERSION = "1.0.0"
 
 

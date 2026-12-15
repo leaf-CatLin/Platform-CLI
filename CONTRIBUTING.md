@@ -67,7 +67,8 @@ pip install ruff pytest
 
 ```text
 platform_cli/                内核（不依赖终端交互设施）
-├── __init__.py              高层门面：login_auto / get_user_info / download_video 等
+├── __init__.py              高层门面：login / auth / get_user_info / download_video 等
+├── __main__.py              模块入口：python -m platform_cli
 ├── events.py                事件模型：ProgressEvent / LogEntry / DownloadResult 与回调协议
 ├── errors.py                异常层级：CoreError 及其子类
 ├── logs.py                  日志缓冲区与输出
@@ -80,34 +81,37 @@ platform_cli/                内核（不依赖终端交互设施）
 │   └── cookies/
 │       ├── txt.py           cookies 文本（Mozilla/Netscape）导出
 │       └── zip.py           cookies 自定义（可选加密）ZIP 导出
-└── cli/                     壳（终端交互层）
-    ├── main.py              参数解析、帮助输出、动作分发
-    ├── actions.py           平台动作注册表与各动作的终端实现
-    ├── output.py            stdout / stderr 输出
-    └── progress.py          终端进度条渲染
-
-main.py                      仓库根入口（控制台脚本 platform-cli 指向它）
-session.py                   兼容 shim → platform_cli.core.net
-RunTimeConfig.py             兼容 shim → platform_cli.logs
-bilibili/                    兼容 shim → platform_cli.core.bilibili
-cookiesZIP/                  兼容 shim → platform_cli.core.cookies
+├── cli/                     壳一：命令行壳（非交互）
+│   ├── main.py              参数解析、帮助输出、动作分发、日志落盘
+│   ├── actions.py           动作注册表 ACTIONS、参数规格 ACTION_PARAMS、各动作实现
+│   ├── output.py            stdout / stderr 输出
+│   └── progress.py          终端进度条渲染
+└── repl/                    壳二：交互式壳
+    ├── entry.py             进程入口（无参数进交互，有参数转交命令行壳）
+    ├── session.py           命令循环、虚拟目录导航、按参数规格追问
+    └── __main__.py          支持 python -m platform_cli.repl
 
 tests/                       测试
+├── conftest.py
+├── test_facade.py           门面导出与等价性
 ├── core/                    内核测试（按内核模块路径组织）
-├── cli/                     壳侧测试（参数解析、进度渲染）
-└── cookiesZIP/              旧导出接口测试
+└── cli/                     壳侧测试（参数解析、进度渲染）
 ```
+
+> 仓库根目录不再有 `main.py`、`session.py`、`RunTimeConfig.py`，也没有 `bilibili/`、`cookiesZIP/` 包：
+> 兼容层已全部删除。同一个能力只有一处实现、一个（snake_case）名字。
 
 ## 依赖方向规则
 
 分层只允许**单向依赖**，这是保持内核可被多种壳复用的前提：
 
-1. **壳可以依赖内核，内核不得依赖壳。** `platform_cli/core/` 及 `platform_cli/` 下的内核模块不得 `import platform_cli.cli`。
+1. **壳可以依赖内核，内核不得依赖壳。** `platform_cli/core/` 及 `platform_cli/` 下的内核模块不得 `import platform_cli.cli`、`import platform_cli.repl`。
 2. **内核不得依赖终端交互设施。** 内核里不出现 `argparse`、`input()`、`sys.argv`、`print()` 呈现逻辑。需要把状态告知外部时，用 `platform_cli.events` 的回调：进度走 `ProgressCallback`，日志走 `platform_cli.logs.log()`（壳通过 `set_log_sink()` 接管呈现），不要自己另造输出通道。
-3. **内核不得依赖全局可变配置。** 路径、cookies、密码等全部由调用方显式传参，不要新增对 `RunTimeConfig` 的引用。
-4. **失败用异常表达，不要静默 `return`。** 内核对外 API 抛 `platform_cli.errors` 中的结构化异常，由壳决定提示文案与退出码。需要保留旧「记录日志并返回」行为的兼容函数，请显式命名区分（如 `MergeFile` 与 `merge_file`）。
-5. **兼容 shim 只转发不实现。** `session.py`、`RunTimeConfig.py`、`bilibili/`、`cookiesZIP/` 中的模块只做转发与旧接口保留，新逻辑一律写进内核。
+3. **内核不得依赖全局可变配置。** 路径、cookies、密码等全部由调用方显式传参；参数只存在于壳的 `CliContext` 中，内核不读取模块级全局状态。
+4. **失败用异常表达，不要静默 `return`。** 内核对外 API 抛 `platform_cli.errors` 中的结构化异常，由壳决定提示文案与退出码。不要再写「记录日志并返回」的包装函数，也不要为同一个能力保留两套命名。
+5. **不留兼容层，不留双命名。** 不要新增转发旧路径的 shim 模块，也不要在内核里加 CamelCase 别名或 `Xxx = xxx` 这类兼容赋值。新增能力只写 snake_case 的正式实现。
 6. **平台差异逻辑收敛在对应平台模块内**，不要散落在命令入口或壳里。
+7. **动作的输入用 `ACTION_PARAMS` 声明，不要在动作处理函数里 `input()`。** 需要新参数时给 `ActionParam` 加一条规格（含 `kind` / `choices` / `default`），命令行壳与交互式壳会自动同步。
 
 新增或修改内核 API 时，同步检查 [`docs/architecture.md`](./docs/architecture.md) 与 [`docs/bilibili.md`](./docs/bilibili.md) 是否需要更新。
 
@@ -146,7 +150,7 @@ ruff format .
 
 ## 测试
 
-- 测试使用 `pytest`，内核测试放在 `tests/core/<模块路径>/` 下，旧入口与兼容层测试保留在 `tests/<旧包名>/` 下。
+- 测试使用 `pytest`，内核测试放在 `tests/core/<模块路径>/` 下，壳侧测试放在 `tests/cli/` 下，门面测试为 `tests/test_facade.py`。
 - 修复 Bug 时请附带一个能在修复前失败的用例。
 - 依赖网络的用例请标记为 `@pytest.mark.integration`，保证默认测试可以离线运行。
 - 涉及内核对外行为（进度事件顺序、回调异常隔离、结构化异常）的改动请补充对应用例，可参考 `tests/core/bilibili/test_download_progress.py`。

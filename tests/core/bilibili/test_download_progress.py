@@ -91,7 +91,7 @@ def test_emit_progress_swallows_callback_error():
 def _patch_candidates(monkeypatch, video_urls=None, audio_urls=None):
     monkeypatch.setattr(
         video,
-        "GetM4sFileUrlCandidates",
+        "get_m4s_file_url_candidates",
         lambda *a, **k: (
             video_urls or ["https://v1"],
             audio_urls or ["https://a1"],
@@ -115,7 +115,7 @@ def test_download_video_emits_phase_sequence(tmp_path, monkeypatch):
         )
         return 10
 
-    monkeypatch.setattr(video, "DownloadM4SFile", fake_download)
+    monkeypatch.setattr(video, "download_m4s_file", fake_download)
     monkeypatch.setattr(
         video, "merge_file", lambda out, files, ffmpeg=None, extra_dirs=None: out
     )
@@ -151,7 +151,7 @@ def test_download_video_reports_both_streams(tmp_path, monkeypatch):
         )
         return 5
 
-    monkeypatch.setattr(video, "DownloadM4SFile", fake_download)
+    monkeypatch.setattr(video, "download_m4s_file", fake_download)
     monkeypatch.setattr(
         video, "merge_file", lambda out, files, ffmpeg=None, extra_dirs=None: out
     )
@@ -171,7 +171,7 @@ def test_download_video_result_to_dict(tmp_path, monkeypatch):
     _patch_candidates(monkeypatch)
     monkeypatch.setattr(
         video,
-        "DownloadM4SFile",
+        "download_m4s_file",
         lambda *a, **k: pathlib.Path(a[1]).write_bytes(b"x") or 1,
     )
     monkeypatch.setattr(
@@ -196,7 +196,7 @@ def test_download_video_invalid_input_raises_input_error(tmp_path):
 
 def test_download_video_no_candidates_raises_download_error(tmp_path, monkeypatch):
     """取不到直链时抛 DownloadError，stage 为 resolving。"""
-    monkeypatch.setattr(video, "GetM4sFileUrlCandidates", lambda *a, **k: ([], []))
+    monkeypatch.setattr(video, "get_m4s_file_url_candidates", lambda *a, **k: ([], []))
     with pytest.raises(DownloadError) as exc:
         video.download_video("BV1Bu1jzgEaS", str(tmp_path / "o.mp4"))
     assert exc.value.stage == "resolving"
@@ -211,7 +211,7 @@ def test_download_video_stream_failure_raises_download_error(tmp_path, monkeypat
     def boom(*a, **k):
         raise requests.exceptions.ConnectTimeout("timed out")
 
-    monkeypatch.setattr(video, "DownloadM4SFile", boom)
+    monkeypatch.setattr(video, "download_m4s_file", boom)
     with pytest.raises(DownloadError) as exc:
         video.download_video("BV1Bu1jzgEaS", str(tmp_path / "o.mp4"))
     assert exc.value.stage == "video"
@@ -223,7 +223,7 @@ def test_download_video_merge_failure_raises_merge_error(tmp_path, monkeypatch):
     _patch_candidates(monkeypatch)
     monkeypatch.setattr(
         video,
-        "DownloadM4SFile",
+        "download_m4s_file",
         lambda *a, **k: pathlib.Path(a[1]).write_bytes(b"x") or 1,
     )
 
@@ -242,7 +242,7 @@ def test_download_m4s_returns_result(tmp_path, monkeypatch):
     """download_m4s 返回 DownloadResult 并带字节数。"""
     monkeypatch.setattr(
         video,
-        "DownloadM4SFile",
+        "download_m4s_file",
         lambda *a, **k: pathlib.Path(a[1]).write_bytes(b"x") or 1,
     )
     result = video.download_m4s(
@@ -254,12 +254,12 @@ def test_download_m4s_returns_result(tmp_path, monkeypatch):
 
 
 def test_download_m4s_wraps_exception(tmp_path, monkeypatch):
-    """DownloadM4SFile 抛网络异常时包装为 DownloadError。"""
+    """download_m4s_file 抛网络异常时包装为 DownloadError。"""
     import requests
 
     monkeypatch.setattr(
         video,
-        "DownloadM4SFile",
+        "download_m4s_file",
         lambda *a, **k: (_ for _ in ()).throw(requests.exceptions.ConnectionError("x")),
     )
     with pytest.raises(DownloadError):
