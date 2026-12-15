@@ -211,7 +211,7 @@ ACTION_PARAMS: dict[str, dict[str, tuple[ActionParam, ...]]] = {
             ActionParam("output", "导出路径(cookies.txt/.zip)", ("-o", "--output")),
             ActionParam(
                 "format",
-                "导出方式(1.cookies.txt导出 2.自定义ZIP导出(安全，但也仅有本软件可加载))",
+                "导出方式",
                 ("-f", "--format"),
                 True,
                 KIND_CHOICE,
